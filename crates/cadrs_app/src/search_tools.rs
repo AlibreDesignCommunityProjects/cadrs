@@ -64,6 +64,8 @@ pub struct ToolEntry {
     pub shortcut: Option<String>,
     pub enabled: bool,
     pub launch: Launch,
+    /// The toolbar tab it is on ([`cadrs_ui::ToolbarSection`]), if the toolbar has tabs.
+    pub section: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +128,7 @@ fn gather(world: &mut World) -> Vec<ToolEntry> {
             shortcut: Some("Ctrl+Z".into()),
             enabled: can_undo,
             launch: Launch::Undo,
+            section: None,
         },
         ToolEntry {
             id: "redo".into(),
@@ -134,15 +137,23 @@ fn gather(world: &mut World) -> Vec<ToolEntry> {
             shortcut: Some("Ctrl+Y".into()),
             enabled: can_redo,
             launch: Launch::Redo,
+            section: None,
         },
     ];
+    toolbar_tools(world, "toolbar", &mut out);
+    out
+}
+
+/// The buttons under the node named `root` (the toolbar, or the panel before it that holds
+/// Sketch) as tools, in the order they show, added to `out`.
+pub(crate) fn toolbar_tools(world: &mut World, root: &str, out: &mut Vec<ToolEntry>) {
     let mut q_names = world.query::<(Entity, &Name)>();
     let Some(toolbar) = q_names
         .iter(world)
-        .find(|(_, n)| n.as_str() == "toolbar")
+        .find(|(_, n)| n.as_str() == root)
         .map(|(e, _)| e)
     else {
-        return out;
+        return;
     };
     let mut stack = vec![toolbar];
     let mut order = Vec::new();
@@ -152,16 +163,31 @@ fn gather(world: &mut World) -> Vec<ToolEntry> {
             stack.extend(children.iter().rev());
         }
     }
+    let mut section = None;
     for e in order {
-        let (Some(name), Some(tip)) = (world.get::<Name>(e), world.get::<Tooltip>(e)) else {
+        if let Some(s) = world.get::<cadrs_ui::ToolbarSection>(e) {
+            section = Some(s.0);
+        }
+        let Some(name) = world.get::<Name>(e) else {
+            continue;
+        };
+        // Sketch, before the toolbar, has no tooltip while off: its face names it.
+        let face = (root == "toolbar-lead-tools")
+            .then(|| world.get::<cadrs_ui::ToolFace>(e))
+            .flatten()
+            .filter(|f| !f.label.is_empty())
+            .map(|f| (f.label.clone(), f.shortcut.clone()));
+        let Some((label, shortcut)) = world
+            .get::<Tooltip>(e)
+            .map(|t| (t.text.clone(), t.shortcut.clone()))
+            .or(face)
+        else {
             continue;
         };
         if world.get::<WidgetButton>(e).is_none() {
             continue;
         }
         let id = name.as_str().to_string();
-        let label = tip.text.clone();
-        let shortcut = tip.shortcut.clone();
         let enabled = world.get::<InteractionDisabled>(e).is_none();
         let icon = world
             .get::<Children>(e)
@@ -195,6 +221,7 @@ fn gather(world: &mut World) -> Vec<ToolEntry> {
             ] {
                 out.push(ToolEntry {
                     id: id.into(),
+                    section,
                     label: tr(label),
                     icon: icon.into(),
                     shortcut: None,
@@ -212,6 +239,7 @@ fn gather(world: &mut World) -> Vec<ToolEntry> {
                 for (vid, vlabel, vicon, key, tool) in variants {
                     out.push(ToolEntry {
                         id: vid,
+                        section,
                         label: vlabel,
                         icon: vicon,
                         shortcut: key,
@@ -230,6 +258,7 @@ fn gather(world: &mut World) -> Vec<ToolEntry> {
         let sheet_metal = id == "sheet-metal-model";
         out.push(ToolEntry {
             id,
+            section,
             label,
             icon,
             shortcut,
@@ -242,6 +271,7 @@ fn gather(world: &mut World) -> Vec<ToolEntry> {
                 let built = crate::sheetmetal_ui::tool_built(tid);
                 out.push(ToolEntry {
                     id: tid.into(),
+                    section,
                     label: crate::sheetmetal_ui::tool_label(tid, tlabel),
                     icon: ticon.into(),
                     shortcut: None,
@@ -256,6 +286,7 @@ fn gather(world: &mut World) -> Vec<ToolEntry> {
             // P3I.9: Tag (Form), for a form's Part Studio.
             out.push(ToolEntry {
                 id: "tag-form".into(),
+                section,
                 label: tr("shell-search-tag-form"),
                 icon: "tag".into(),
                 shortcut: None,
@@ -264,7 +295,6 @@ fn gather(world: &mut World) -> Vec<ToolEntry> {
             });
         }
     }
-    out
 }
 
 /// Opens the search (or focuses it again).
@@ -335,7 +365,12 @@ fn launch(world: &mut World, i: usize) {
         return;
     }
     close(world);
-    match tool.launch {
+    launch_tool(world, tool.launch);
+}
+
+/// Starts a tool as its toolbar button (or the button's menu) would.
+pub(crate) fn launch_tool(world: &mut World, launch: Launch) {
+    match launch {
         Launch::Button(e) => {
             if world.get_entity(e).is_ok() {
                 world.trigger(Activate { entity: e });
@@ -546,6 +581,7 @@ mod tests {
             shortcut: None,
             enabled,
             launch: Launch::Pattern(cadrs_core::pattern::PatternKind::Linear),
+            section: None,
         }
     }
 

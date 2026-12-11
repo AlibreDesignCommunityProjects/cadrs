@@ -630,6 +630,20 @@ fn pick_points(world: &World, pick: Pick) -> Vec<Vec3> {
             }
             pts
         }
+        Pick::Sketch3dCurve(f, c) => cache
+            .sketch3d
+            .iter()
+            .filter(|(s, _)| *s == f)
+            .filter_map(|(_, curves)| curves.get(c as usize))
+            .flat_map(|curve| curve.polyline(16).into_iter().map(v3))
+            .collect(),
+        Pick::Sketch3dPoint(f, c, p) => cache
+            .sketch3d
+            .iter()
+            .filter(|(s, _)| *s == f)
+            .filter_map(|(_, curves)| curves.get(c as usize)?.points().get(p as usize).copied())
+            .map(v3)
+            .collect(),
         Pick::Origin | Pick::OriginAxis(_) => vec![Vec3::ZERO],
         Pick::Assembly | Pick::Instance(..) => cache.shown_points(),
     }

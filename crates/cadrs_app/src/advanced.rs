@@ -70,6 +70,12 @@ fn plane_entity(features: &[Feature], cache: &PartCache, pick: Pick) -> Option<P
         }
         Pick::SketchPoint(sketch, point) => PlaneEntity::SketchPoint { sketch, point },
         Pick::SketchCurve(sketch, curve) => PlaneEntity::SketchCurve { sketch, curve },
+        Pick::Sketch3dCurve(sketch, curve) => PlaneEntity::Sketch3dCurve { sketch, curve },
+        Pick::Sketch3dPoint(sketch, curve, point) => PlaneEntity::Sketch3dPoint {
+            sketch,
+            curve,
+            point,
+        },
         _ => return None,
     })
 }
@@ -744,6 +750,14 @@ pub fn references(kind: &FeatureKind, cache: &PartCache, features: &[Feature]) -
                     }
                     PlaneEntity::Origin => Some(Pick::Origin),
                     PlaneEntity::Curve(f) => Some(Pick::Feature(*f)),
+                    PlaneEntity::Sketch3dCurve { sketch, curve } => {
+                        Some(Pick::Sketch3dCurve(*sketch, *curve))
+                    }
+                    PlaneEntity::Sketch3dPoint {
+                        sketch,
+                        curve,
+                        point,
+                    } => Some(Pick::Sketch3dPoint(*sketch, *curve, *point)),
                 });
             }
         }

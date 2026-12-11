@@ -155,6 +155,34 @@ impl Sketch3dCurve {
         }
     }
 
+    /// Its circle, for an arc or a circle: centre, unit normal (counter-clockwise from the
+    /// start), radius and start point.
+    pub fn circle(&self) -> Option<([f64; 3], [f64; 3], f64, [f64; 3])> {
+        match self {
+            Sketch3dCurve::Arc { start, mid, end } => {
+                let (c, x, y, r, _) = arc_frame(start, mid, end)?;
+                let n = x.cross(&y);
+                Some(([c.x, c.y, c.z], [n.x, n.y, n.z], r, *start))
+            }
+            Sketch3dCurve::Circle {
+                center,
+                normal,
+                radius,
+            } => {
+                let n = v(normal).try_normalize(1e-12)?;
+                let seed = if n.x.abs() < 0.9 {
+                    Vector3::x()
+                } else {
+                    Vector3::y()
+                };
+                let x = (seed - n * seed.dot(&n)).normalize();
+                let s = v(center) + x * *radius;
+                Some((*center, [n.x, n.y, n.z], *radius, [s.x, s.y, s.z]))
+            }
+            _ => None,
+        }
+    }
+
     /// The point `i` of [`Self::points`], moved to `to`.
     pub fn set_point(&mut self, i: usize, to: [f64; 3]) {
         match self {

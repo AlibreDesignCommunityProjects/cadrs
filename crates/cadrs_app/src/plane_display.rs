@@ -70,13 +70,22 @@ fn sync_shown_curves(doc: Option<Res<ActiveDocument>>, mut cache: ResMut<PartCac
     if !doc.as_ref().is_some_and(|d| d.is_changed()) && !cache.is_changed() {
         return;
     }
-    let want = doc
-        .as_deref()
-        .and_then(|d| d.active_element())
-        .map(|el| shown_curves(el, &cache))
-        .unwrap_or_default();
+    let el = doc.as_deref().and_then(|d| d.active_element());
+    let want = el.map(|el| shown_curves(el, &cache)).unwrap_or_default();
+    let sketch3d: Vec<_> = el
+        .into_iter()
+        .flat_map(|el| el.features())
+        .filter(|f| want.contains(&f.id))
+        .filter_map(|f| match &f.kind {
+            cadrs_core::FeatureKind::Sketch3d(x) => Some((f.id, x.curves.clone())),
+            _ => None,
+        })
+        .collect();
     if cache.shown_curves != want {
         cache.shown_curves = want;
+    }
+    if cache.sketch3d != sketch3d {
+        cache.sketch3d = sketch3d;
     }
 }
 
@@ -371,6 +380,23 @@ fn draw_curve_features(
                         Color::srgb_u8(0xb8, 0xbc, 0xc2),
                     ),
                 );
+            }
+        }
+    }
+    // A 3D sketch's curves picked one by one (a Plane's entities).
+    for (id, curves) in &cache.sketch3d {
+        for (c, curve) in curves.iter().enumerate() {
+            let p = Pick::Sketch3dCurve(*id, c as u32);
+            let color = if highlight.is_hovered(p) {
+                Some(theme.highlight)
+            } else if selection.contains(p) {
+                Some(theme.selection_3d)
+            } else {
+                None
+            };
+            if let Some(color) = color {
+                let pts: Vec<Vec3> = curve.polyline(16).into_iter().map(v3).collect();
+                hover_gizmos.linestrip(pts, color);
             }
         }
     }

@@ -86,6 +86,8 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
         | Some(Pick::Part(_))
         | Some(Pick::Assembly)
         | Some(Pick::Instance(..))
+        | Some(Pick::Sketch3dCurve(..))
+        | Some(Pick::Sketch3dPoint(..))
         | None => MenuTarget::Empty,
     };
     let planar_face = match target {

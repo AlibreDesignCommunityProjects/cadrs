@@ -98,6 +98,15 @@ pub enum PlaneEntity {
     Origin,
     /// A curve feature's curve (a Helix, a Projected curve; #634).
     Curve(FeatureId),
+    /// A curve of a 3D sketch, by its index in [`crate::sketch3d::Sketch3dFeature::curves`].
+    Sketch3dCurve { sketch: FeatureId, curve: u32 },
+    /// A point of a 3D sketch: point `point` of [`crate::sketch3d::Sketch3dCurve::points`] of
+    /// its curve `curve`.
+    Sketch3dPoint {
+        sketch: FeatureId,
+        curve: u32,
+        point: u32,
+    },
 }
 
 impl PlaneEntity {
@@ -114,8 +123,31 @@ impl PlaneEntity {
             PlaneEntity::SketchPoint { sketch, .. } | PlaneEntity::SketchCurve { sketch, .. } => {
                 Some(*sketch)
             }
-            PlaneEntity::Curve(f) => Some(*f),
+            PlaneEntity::Curve(f)
+            | PlaneEntity::Sketch3dCurve { sketch: f, .. }
+            | PlaneEntity::Sketch3dPoint { sketch: f, .. } => Some(*f),
         }
+    }
+}
+
+/// What a 3D sketch's curve is geometrically: a line, a circle (an arc's too), else points
+/// along it.
+pub fn sketch3d_curve_geom(c: &crate::sketch3d::Sketch3dCurve) -> RefGeom {
+    use crate::sketch3d::Sketch3dCurve;
+    match c {
+        Sketch3dCurve::Line { start, end } => match unit(sub(*end, *start)) {
+            Some(dir) => RefGeom::Line { point: *start, dir },
+            None => RefGeom::Point(*start),
+        },
+        _ => match c.circle() {
+            Some((center, normal, radius, start)) => RefGeom::Circle {
+                center,
+                normal,
+                radius,
+                start,
+            },
+            None => RefGeom::Curve(c.polyline(16)),
+        },
     }
 }
 

@@ -247,6 +247,7 @@ ui-text-dialog-characters = { $count }/{ $max } caracteres
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = Nova variável…
+ui-value-list-forget = Remover das sugestões
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = Espaço de trabalho

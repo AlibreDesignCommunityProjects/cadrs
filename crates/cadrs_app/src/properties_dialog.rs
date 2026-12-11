@@ -11,6 +11,10 @@
 //! Number, Boolean) under them. **Save** writes every changed value as one undo step
 //! ([`SetProperties`]); the BOM shows them at once (two-way, A20.10).
 //!
+//! Description, Revision, Vendor and the text and number custom properties offer the values
+//! typed in them before, in any document ([`cadrs_core::property_values`], `cadrs_ui::ValueList`):
+//! Save remembers each changed one, a list row's × forgets one.
+//!
 //! Names: the dialog `properties-dialog`; fields `props-name`, `props-part-number`,
 //! `props-description`, `props-revision`, `props-vendor`, `props-unit`, `props-category`,
 //! `props-material`, `props-mass-override`, `props-mass`, `props-bom-behavior`,
@@ -18,6 +22,7 @@
 //! `props-generate-part-number`; buttons `props-save`, `props-cancel`.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy::text::{EditableText, FontWeight};
@@ -27,11 +32,15 @@ use cadrs_core::properties::{
     self, AddPropertyDefinition, CATEGORIES, PropertyKey, PropertyKind, PropertyOwner,
     PropertyValue, SetProperties, SubassemblyBom, UNITS_OF_MEASURE,
 };
+use cadrs_core::property_values::{PropertyValues, history_key};
 use cadrs_ui::i18n::{Translated, tr, tr_with};
 use cadrs_ui::prelude::*;
-use cadrs_ui::{Button, Checkbox, CheckboxState, DialogClose, Select, SelectState, form_row};
+use cadrs_ui::{
+    Button, Checkbox, CheckboxState, DialogClose, Select, SelectState, ValueForget, ValueList,
+    form_row,
+};
 
-use crate::{ActiveDocument, AppState};
+use crate::{ActiveDocument, AppState, DocumentStore};
 
 pub struct PropertiesDialogPlugin;
 
@@ -40,8 +49,108 @@ impl Plugin for PropertiesDialogPlugin {
         app.add_systems(OnExit(AppState::Document), |mut commands: Commands| {
             commands.remove_resource::<PropertiesSession>();
         })
-        .add_observer(on_button);
+        .add_observer(on_button)
+        .add_observer(on_forget);
     }
+}
+
+/// The property values remembered in the store root, read when the dialog first opens.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct RememberedValues {
+    pub values: PropertyValues,
+    root: Option<PathBuf>,
+}
+
+impl RememberedValues {
+    fn save(&self) {
+        if let Some(root) = &self.root
+            && let Err(e) = self.values.save(root)
+        {
+            warn!("property values: {e}");
+        }
+    }
+}
+
+/// A field whose values are remembered: under which name ([`history_key`]).
+#[derive(Component, Debug, Clone)]
+struct RememberAs(String);
+
+fn remembered(world: &mut World) -> Mut<'_, RememberedValues> {
+    if !world.contains_resource::<RememberedValues>() {
+        let root = world
+            .get_resource::<DocumentStore>()
+            .map(|s| s.0.root().to_path_buf());
+        let values = root
+            .as_deref()
+            .map(PropertyValues::load)
+            .unwrap_or_default();
+        world.insert_resource(RememberedValues { values, root });
+    }
+    world.resource_mut::<RememberedValues>()
+}
+
+/// The dialog's fields whose values are remembered: (field name, history name).
+fn remembered_fields(doc: &cadrs_core::Document) -> Vec<(String, String)> {
+    let settings = &doc.properties;
+    let mut out: Vec<(String, String)> = TEXT_FIELDS
+        .iter()
+        .filter_map(|(k, name, _)| Some((name.to_string(), history_key(*k, settings)?)))
+        .collect();
+    for d in &settings.definitions {
+        if matches!(d.kind, PropertyKind::Text | PropertyKind::Number)
+            && let Some(h) = history_key(PropertyKey::Custom(d.id), settings)
+        {
+            out.push((format!("props-custom-{}", d.id.0), h));
+        }
+    }
+    out
+}
+
+/// Gives each remembered field its list of values.
+fn attach_value_lists(world: &mut World) {
+    let doc = world.resource::<ActiveDocument>().doc.clone();
+    let fields = remembered_fields(&doc);
+    let lists: Vec<(String, String, Vec<String>)> = {
+        let r = remembered(world);
+        fields
+            .into_iter()
+            .map(|(f, h)| {
+                let v = r.values.get(&h).to_vec();
+                (f, h, v)
+            })
+            .collect()
+    };
+    let mut q = world.query::<(Entity, &Name)>();
+    let named: HashMap<String, Entity> = q
+        .iter(world)
+        .filter(|(_, n)| n.as_str().starts_with("props-") && n.as_str().ends_with("-field"))
+        .map(|(e, n)| (n.to_string(), e))
+        .collect();
+    for (field, history, values) in lists {
+        if let Some(&e) = named.get(&format!("{field}-field")) {
+            world.entity_mut(e).insert((
+                ValueList::new(values)
+                    .under(1)
+                    .min_width(FIELD_W)
+                    .named(field),
+                RememberAs(history),
+            ));
+        }
+    }
+}
+
+/// A list row's ×: the value is forgotten.
+fn on_forget(ev: On<ValueForget>, q: Query<&RememberAs>, mut commands: Commands) {
+    let Ok(RememberAs(history)) = q.get(ev.entity) else {
+        return;
+    };
+    let (history, value) = (history.clone(), ev.value.clone());
+    commands.queue(move |world: &mut World| {
+        let mut r = remembered(world);
+        if r.values.remove(&history, &value) {
+            r.save();
+        }
+    });
 }
 
 /// The open Properties dialog: whose, and what was typed before it was rebuilt (a property
@@ -573,6 +682,7 @@ fn spawn(world: &mut World) {
         }),
     ));
     world.flush();
+    attach_value_lists(world);
 }
 
 fn on_button(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
@@ -778,6 +888,11 @@ fn save(world: &mut World) {
     if differs {
         out.push((PropertyKey::Mass, PropertyValue::Mass(want)));
     }
+    let typed: Vec<(String, String)> = remembered_fields(&doc)
+        .into_iter()
+        .filter(|(f, _)| changed(f))
+        .map(|(f, h)| (h, draft[&f].clone()))
+        .collect();
     if !out.is_empty()
         && let Some(mut d) = world.get_resource_mut::<ActiveDocument>()
         && let Err(e) = d.execute(&SetProperties {
@@ -788,6 +903,14 @@ fn save(world: &mut World) {
     {
         warn!("properties: {e}");
         return;
+    }
+    let mut r = remembered(world);
+    let mut any = false;
+    for (h, v) in &typed {
+        any |= r.values.record(h, v);
+    }
+    if any {
+        r.save();
     }
     close(world);
 }

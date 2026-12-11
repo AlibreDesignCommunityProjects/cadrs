@@ -64,6 +64,7 @@ pub mod picture;
 pub mod plane;
 pub mod preferences;
 pub mod properties;
+pub mod property_values;
 pub mod rebuild;
 pub mod render;
 pub mod repair;

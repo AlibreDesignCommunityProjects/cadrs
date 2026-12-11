@@ -392,6 +392,14 @@ neither stays as typed, a checked Checkbox reads as its name (unchecked, nothing
 as its number in mm, `{{` and `}}` write braces, and the Properties dialog shows the value as
 typed so it can be edited.
 
+Description, Revision, Vendor and the text and number custom properties remember what you
+type in them, in every document: typing in one lists the values saved there before, those
+starting with what is typed first, then the most recently used. Down and Enter, or a click, put
+one in; Esc closes the list. A value is kept once whatever its case (the spelling first saved
+stays), a custom property's values are shared by every property of that name, and the × on a
+row forgets that value. Name and Part number are not remembered. The values live beside the
+documents in `property_values.ron`.
+
 **Save** writes every changed value as one undo step. Parts have the same dialog: right-click an
 instance and choose **Properties…**.
 

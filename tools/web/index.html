@@ -49,6 +49,7 @@
   }
   import { listenForDrops, openFiles } from "./files.js?v=dev";
   import { touchKeyboard } from "./keyboard.js?v=dev";
+  import { penAsFinger } from "./pen.js?v=dev";
 
   const status = document.getElementById("status");
   const message = document.getElementById("message");
@@ -121,6 +122,8 @@
   listenForDrops(document.getElementById("cadrs"));
   // A phone's keyboard for the app's text fields: the app says where they are.
   globalThis.cadrsTextFields = touchKeyboard(document.getElementById("cadrs"));
+  // A stylus does what a finger does (a long press is a right-click).
+  penAsFinger(document.getElementById("cadrs"));
 
   async function start() {
     const kind = await graphics();

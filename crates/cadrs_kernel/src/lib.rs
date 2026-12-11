@@ -754,6 +754,14 @@ pub trait Kernel {
     /// (walls) and its caps. No guides: [`Kernel::loft_with`].
     fn loft_guided(&mut self, spec: &LoftSpec, guides: &[Vec<PathCurve>]) -> Result<OpResult>;
 
+    /// A loft along a path (Onshape's Loft with Path): `spec`'s profiles (sketch regions or
+    /// faces, in order along the path) joined by walls that follow `path`, each profile carried
+    /// along it in the path's rotation-minimising frame and blended into the next. The profiles
+    /// needn't touch the path: each is placed where the path passes nearest its centre. Solid
+    /// or surface; end conditions apply as in [`Kernel::loft_with`]. No path:
+    /// [`Kernel::loft_with`].
+    fn loft_path(&mut self, spec: &LoftSpec, path: &[PathCurve]) -> Result<OpResult>;
+
     /// A loft through curves (Onshape's loft of wire profiles, with guides): a sheet of one face,
     /// `ProfileCurve { region: spec.source, curve }` for the `source` of each sketch curve of its
     /// profiles and guides (else `unsourced_curve(0, 0)`), through the open

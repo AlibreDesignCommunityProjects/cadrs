@@ -507,6 +507,8 @@ pub(crate) fn connector_rows(
 /// The field that takes the picks after a checkbox or the origin type changed (the new field).
 pub(crate) fn field_after(name: &str, on: bool) -> Option<AppliedField> {
     match name {
+        "loft-path-checkbox" if on => Some(AppliedField::LoftPath),
+        "loft-path-checkbox" => Some(AppliedField::Profiles),
         "mate-connector-realign-checkbox" if on => Some(AppliedField::ConnectorPrimary),
         "mate-connector-owner-checkbox" if on => Some(AppliedField::ConnectorOwner),
         "mate-connector-realign-checkbox" | "mate-connector-owner-checkbox" => {

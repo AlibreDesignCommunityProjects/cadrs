@@ -15,7 +15,7 @@
 //!   (first or last); and on Surface, open curves for a loft through curves (#390): sketch
 //!   curves and part edges (one continues the chain of the same sketch or part whose free end it
 //!   meets, or starts a profile), or a whole sketch with no closed region (which also switches
-//!   the Loft to Surface);
+//!   the Loft to Surface); its *Loft path*: as the Sweep path;
 //! - a Split's *Parts to split* (any face or edge of a part) and *Entity to split with* (a plane,
 //!   a Plane feature, a face, a sketch).
 
@@ -556,43 +556,16 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick
                 None => x.lock_faces.push(f),
             }
         }
-        (FeatureKind::Sweep(x), AppliedField::Path) => match pick {
-            Pick::Edge(..) => {
-                let Some(e) = edge_ref(cache, pick) else {
-                    return false;
-                };
-                match x
-                    .path
-                    .iter()
-                    .position(|p| matches!(p, PathRef::Edge(g) if g.edge == e.edge))
-                {
-                    Some(i) => {
-                        x.path.remove(i);
-                    }
-                    None => x.path.push(PathRef::Edge(e)),
-                }
+        (FeatureKind::Sweep(x), AppliedField::Path) => {
+            if !pick_path(&features, cache, &mut x.path, pick) {
+                return false;
             }
-            Pick::SketchCurve(sketch, curve) => {
-                toggle(&mut x.path, PathRef::SketchCurve { sketch, curve })
+        }
+        (FeatureKind::Loft(x), AppliedField::LoftPath) => {
+            if !pick_path(&features, cache, &mut x.path, pick) {
+                return false;
             }
-            Pick::Feature(f) if is_sketch(&features, f) => toggle(&mut x.path, PathRef::Sketch(f)),
-            // A curve feature (a Helix, a Projected curve) picked in the list or the view.
-            Pick::Feature(f)
-                if features.iter().any(|y| {
-                    y.id == f
-                        && matches!(
-                            y.kind,
-                            FeatureKind::Helix(_)
-                                | FeatureKind::ProjectCurve(_)
-                                | FeatureKind::Sketch3d(_)
-                                | FeatureKind::Publish(_)
-                        )
-                }) =>
-            {
-                toggle(&mut x.path, PathRef::Curve(f))
-            }
-            _ => return false,
-        },
+        }
         (FeatureKind::Sweep(x), AppliedField::LockDirection) => {
             let d = match pick {
                 Pick::Plane(_) | Pick::Feature(_) => {
@@ -677,6 +650,46 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick
             };
             let Some(t) = t else { return false };
             x.tool = if x.tool == Some(t) { None } else { Some(t) };
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Adds (or, picked again, removes) a path curve: an edge, a sketch curve, a whole sketch or a
+/// curve feature. Returns false if the pick isn't one.
+fn pick_path(features: &[Feature], cache: &PartCache, path: &mut Vec<PathRef>, pick: Pick) -> bool {
+    match pick {
+        Pick::Edge(..) => {
+            let Some(e) = edge_ref(cache, pick) else {
+                return false;
+            };
+            match path
+                .iter()
+                .position(|p| matches!(p, PathRef::Edge(g) if g.edge == e.edge))
+            {
+                Some(i) => {
+                    path.remove(i);
+                }
+                None => path.push(PathRef::Edge(e)),
+            }
+        }
+        Pick::SketchCurve(sketch, curve) => toggle(path, PathRef::SketchCurve { sketch, curve }),
+        Pick::Feature(f) if is_sketch(features, f) => toggle(path, PathRef::Sketch(f)),
+        // A curve feature (a Helix, a Projected curve) picked in the list or the view.
+        Pick::Feature(f)
+            if features.iter().any(|y| {
+                y.id == f
+                    && matches!(
+                        y.kind,
+                        FeatureKind::Helix(_)
+                            | FeatureKind::ProjectCurve(_)
+                            | FeatureKind::Sketch3d(_)
+                            | FeatureKind::Publish(_)
+                    )
+            }) =>
+        {
+            toggle(path, PathRef::Curve(f))
         }
         _ => return false,
     }
@@ -781,7 +794,7 @@ pub fn references(kind: &FeatureKind, cache: &PartCache, features: &[Feature]) -
                     }
                 }
             }
-            for c in x.guides.iter().flatten() {
+            for c in x.guides.iter().flatten().chain(&x.path) {
                 out.extend(path_pick(cache, c));
             }
             for f in x.start_faces.iter().chain(&x.end_faces) {

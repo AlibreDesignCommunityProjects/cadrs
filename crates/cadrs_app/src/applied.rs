@@ -245,6 +245,8 @@ pub enum AppliedField {
     /// P3.11: a Loft's Normal direction / Tangent direction conditions' directions.
     LoftStartDirection,
     LoftEndDirection,
+    /// A Loft's path (its Path option).
+    LoftPath,
     /// A Split's parts and what splits them.
     SplitParts,
     SplitTool,
@@ -452,7 +454,7 @@ impl AppliedSession {
                 faces: true,
                 ..none
             },
-            AppliedField::Path => PickFilter {
+            AppliedField::Path | AppliedField::LoftPath => PickFilter {
                 edges: true,
                 sketch_curves: true,
                 curve_features: true,

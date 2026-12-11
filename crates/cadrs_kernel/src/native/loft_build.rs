@@ -2165,11 +2165,26 @@ fn loft_sampled(k: &NativeKernel, spec: &LoftSpec, solid: bool) -> Result<Built>
         return Err(invalid("The loft's profiles lie on top of each other"));
     }
     let vp: Vec<f64> = v.iter().map(|x| x / total).collect();
+    skin_samples(k, spec, &samples, &vp, total, solid)
+}
+
+/// The interpolating loft through sampled rows at parameters `vp` (0 to 1) along it, `total`
+/// long; the first and last rows are `spec`'s first and last sections.
+fn skin_samples(
+    k: &NativeKernel,
+    spec: &LoftSpec,
+    samples: &crate::loft::Samples,
+    vp: &[f64],
+    total: f64,
+    solid: bool,
+) -> Result<Built> {
+    let n = samples.centers.len();
+    let last = spec.sections.len() - 1;
     let d0 = end_derivative(
         k,
         &spec.start,
         &spec.sections[0],
-        &samples,
+        samples,
         0,
         1,
         total,
@@ -2178,8 +2193,8 @@ fn loft_sampled(k: &NativeKernel, spec: &LoftSpec, solid: bool) -> Result<Built>
     let d1 = end_derivative(
         k,
         &spec.end,
-        &spec.sections[n - 1],
-        &samples,
+        &spec.sections[last],
+        samples,
         n - 1,
         n - 2,
         total,
@@ -2226,7 +2241,7 @@ fn loft_sampled(k: &NativeKernel, spec: &LoftSpec, solid: bool) -> Result<Built>
             let col: Vec<P3> = curves.iter().map(|c| dehom(&c.cps[i])).collect();
             let c = NurbsCurve::interpolate_ext(
                 &col,
-                &vp,
+                vp,
                 3,
                 [sd0.as_ref().map(|d| d[i]), sd1.as_ref().map(|d| d[i])],
                 [ss0.as_ref().map(|d| d[i]), ss1.as_ref().map(|d| d[i])],
@@ -2269,7 +2284,7 @@ fn loft_sampled(k: &NativeKernel, spec: &LoftSpec, solid: bool) -> Result<Built>
         surfs,
         periodic || true,
         &srcs,
-        [cap(&spec.sections[0]), cap(&spec.sections[n - 1])],
+        [cap(&spec.sections[0]), cap(&spec.sections[last])],
         [false, false],
         solid,
         spec.source,
@@ -3116,6 +3131,299 @@ fn sew_gap(b: &Body) -> f64 {
     } else {
         tol::LOOP_GAP
     }
+}
+
+/// A path as dense stations with rotation-minimising frames (double reflection).
+struct Rail {
+    /// Arc length, point, unit tangent and unit normal at each station.
+    s: Vec<f64>,
+    x: Vec<P3>,
+    t: Vec<V3>,
+    r: Vec<V3>,
+}
+
+impl Rail {
+    fn new(segs: &[super::sweep::path::Seg]) -> Option<Rail> {
+        let total: f64 = segs.iter().map(|g| g.length()).sum();
+        if !(total > tol::ROUNDOFF) {
+            return None;
+        }
+        let step = total / 1024.0;
+        let (mut x, mut t) = (Vec::new(), Vec::new());
+        for g in segs {
+            let n = ((g.length() / step).ceil() as usize).max(16);
+            for j in 0..=n {
+                if j == 0 && !x.is_empty() {
+                    continue;
+                }
+                let f = j as f64 / n as f64;
+                let p = g.part(0.0, f.max(1e-12)).end();
+                x.push(if j == 0 { g.start() } else { p });
+                t.push(g.dir(f));
+            }
+        }
+        let mut s = vec![0.0];
+        for w in x.windows(2) {
+            s.push(s[s.len() - 1] + (w[1] - w[0]).norm());
+        }
+        let t0 = t[0];
+        let seed = if t0.x.abs() < 0.9 { V3::x() } else { V3::y() };
+        let mut r = vec![(seed - t0 * seed.dot(&t0)).normalize()];
+        for i in 0..x.len() - 1 {
+            let ri = r[i];
+            let v1 = x[i + 1] - x[i];
+            let c1 = v1.dot(&v1);
+            let next = if c1 < tol::DEGENERATE {
+                ri
+            } else {
+                let rl = ri - v1 * (2.0 / c1 * v1.dot(&ri));
+                let tl = t[i] - v1 * (2.0 / c1 * v1.dot(&t[i]));
+                let v2 = t[i + 1] - tl;
+                let c2 = v2.dot(&v2);
+                if c2 < tol::DEGENERATE {
+                    rl
+                } else {
+                    rl - v2 * (2.0 / c2 * v2.dot(&rl))
+                }
+            };
+            let tn = t[i + 1];
+            let o = next - tn * next.dot(&tn);
+            r.push(if o.norm() > tol::DEGENERATE {
+                o.normalize()
+            } else {
+                ri
+            });
+        }
+        Some(Rail { s, x, t, r })
+    }
+
+    fn length(&self) -> f64 {
+        self.s[self.s.len() - 1]
+    }
+
+    /// The point, and the frame's columns (normal, binormal, tangent), `s` along.
+    fn frame(&self, s: f64) -> (P3, [V3; 3]) {
+        let k = self
+            .s
+            .partition_point(|a| *a < s)
+            .clamp(1, self.s.len() - 1);
+        let span = (self.s[k] - self.s[k - 1]).max(tol::DEGENERATE);
+        let f = ((s - self.s[k - 1]) / span).clamp(0.0, 1.0);
+        let x = self.x[k - 1] + (self.x[k] - self.x[k - 1]) * f;
+        let t = (self.t[k - 1] * (1.0 - f) + self.t[k] * f).normalize();
+        let r = self.r[k - 1] * (1.0 - f) + self.r[k] * f;
+        let r = (r - t * r.dot(&t)).normalize();
+        (x, [r, t.cross(&r), t])
+    }
+
+    /// The arc length of the point of the path nearest `q`.
+    fn locate(&self, q: &P3) -> f64 {
+        let mut best = (f64::INFINITY, 0.0);
+        for i in 0..self.x.len() - 1 {
+            let d = self.x[i + 1] - self.x[i];
+            let l2 = d.dot(&d);
+            let f = if l2 < tol::DEGENERATE {
+                0.0
+            } else {
+                ((q - self.x[i]).dot(&d) / l2).clamp(0.0, 1.0)
+            };
+            let e = (self.x[i] + d * f - q).norm_squared();
+            if e < best.0 {
+                best = (e, self.s[i] + (self.s[i + 1] - self.s[i]) * f);
+            }
+        }
+        best.1
+    }
+
+    /// How far the tangent turns (radians) between `a` and `b` along.
+    fn turn(&self, a: f64, b: f64) -> f64 {
+        let (i, j) = (
+            self.s.partition_point(|x| *x < a),
+            self.s.partition_point(|x| *x <= b),
+        );
+        (i.max(1)..j.min(self.t.len()))
+            .map(|k| self.t[k - 1].dot(&self.t[k]).clamp(-1.0, 1.0).acos())
+            .sum()
+    }
+}
+
+/// [`crate::Kernel::loft_path`].
+pub fn loft_path(k: &mut NativeKernel, spec: &LoftSpec, path: &[PathCurve]) -> Result<OpResult> {
+    use super::sweep::path::{Seg, chain, path_segments};
+    if path.is_empty() {
+        return loft_with(k, spec);
+    }
+    if spec.sections.len() < 2 {
+        return Err(invalid("Select at least two profiles to loft"));
+    }
+    if matches!(spec.body, BodyKind::Thin { .. }) {
+        return Err(invalid("A loft along a path makes a solid or a surface"));
+    }
+    let mut sc = Vec::new();
+    for s in &spec.sections {
+        match s {
+            LoftSection::Profile(p) => sc.push(SectionCurves::new(p.plane, section_loop(p)?)),
+            LoftSection::Face(fi) => sc.push(face_section(k, fi)?),
+            LoftSection::Point(_) => {
+                return Err(invalid(
+                    "A loft along a path goes through profiles, not points",
+                ));
+            }
+        }
+    }
+    let (segs, _) = chain(path_segments(k, path)?)
+        .map_err(|_| invalid("The loft's path must be one chain of connected curves"))?;
+    let mut rail = Rail::new(&segs).ok_or_else(|| invalid("The loft's path has no length"))?;
+    let centre = |s: &SectionCurves| -> P3 {
+        let pts: Vec<P3> = if s.polylines.is_empty() {
+            s.curves
+                .iter()
+                .flat_map(|c| (0..8).map(move |j| c.point_at(j as f64 / 8.0)))
+                .map(|q| s.plane.to_model(q))
+                .collect()
+        } else {
+            s.polylines
+                .iter()
+                .flat_map(|(p, _)| p.iter().copied())
+                .collect()
+        };
+        P3::from(pts.iter().fold(V3::zeros(), |a, p| a + p.coords) / pts.len().max(1) as f64)
+    };
+    let centres: Vec<P3> = sc.iter().map(centre).collect();
+    let mut at: Vec<f64> = centres.iter().map(|c| rail.locate(c)).collect();
+    let gap = tol::REL_POINT * rail.length().max(1.0);
+    if at.windows(2).all(|w| w[1] < w[0] - gap) {
+        let back: Vec<Seg> = segs.iter().rev().map(Seg::reversed).collect();
+        rail = Rail::new(&back).ok_or_else(|| invalid("The loft's path has no length"))?;
+        at = centres.iter().map(|c| rail.locate(c)).collect();
+    }
+    if !at.windows(2).all(|w| w[1] > w[0] + gap) {
+        return Err(invalid(
+            "The loft's profiles must lie one after another along its path",
+        ));
+    }
+    // Each section moved rigidly onto a straight path: its frame on the path to the world
+    // axes, `at` up the z axis.
+    let to_straight = |q: &P3, s: f64| -> P3 {
+        let (o, [r, b, t]) = rail.frame(s);
+        let d = q - o;
+        P3::new(d.dot(&r), d.dot(&b), d.dot(&t) + s)
+    };
+    let turn_vec = |v: &V3, s: f64| -> V3 {
+        let (_, [r, b, t]) = rail.frame(s);
+        V3::new(v.dot(&r), v.dot(&b), v.dot(&t))
+    };
+    let straight: Vec<SectionCurves> = sc
+        .iter()
+        .zip(&at)
+        .map(|(c, &s)| {
+            let plane = Plane {
+                origin: to_straight(&c.plane.origin, s),
+                x_dir: nalgebra::Unit::new_normalize(turn_vec(&c.plane.x_dir.into_inner(), s)),
+                normal: nalgebra::Unit::new_normalize(turn_vec(&c.plane.normal.into_inner(), s)),
+            };
+            SectionCurves {
+                plane,
+                curves: c.curves.clone(),
+                polylines: c
+                    .polylines
+                    .iter()
+                    .map(|(p, src)| (p.iter().map(|q| to_straight(q, s)).collect(), *src))
+                    .collect(),
+            }
+        })
+        .collect();
+    let flat = sample_sections(&straight)?;
+    // Rows between the sections, at least one per 7.5° the path turns, by Catmull-Rom in the
+    // sections' own frames, each carried to its place on the path.
+    let local = |i: usize| -> Vec<Vec<V3>> {
+        flat.patches
+            .iter()
+            .map(|p| {
+                p[i].iter()
+                    .map(|q| q.coords - V3::new(0.0, 0.0, at[i]))
+                    .collect()
+            })
+            .collect()
+    };
+    let locals: Vec<Vec<Vec<V3>>> = (0..at.len()).map(local).collect();
+    let place = |l: &V3, s: f64| -> P3 {
+        let (o, [r, b, t]) = rail.frame(s);
+        o + r * l.x + b * l.y + t * l.z
+    };
+    let m = at.len();
+    let mut rows: Vec<(f64, Vec<Vec<P3>>, V3)> = Vec::new();
+    for i in 0..m {
+        let world: Vec<Vec<P3>> = locals[i]
+            .iter()
+            .map(|row| row.iter().map(|l| place(l, at[i])).collect())
+            .collect();
+        let (_, fr) = rail.frame(at[i]);
+        let nn = flat.normals[i];
+        rows.push((at[i], world, fr[0] * nn.x + fr[1] * nn.y + fr[2] * nn.z));
+        if i + 1 == m {
+            break;
+        }
+        let turn = rail.turn(at[i], at[i + 1]);
+        let count = ((turn / (std::f64::consts::PI / 24.0)).ceil() as usize).clamp(3, 48);
+        for q in 1..=count {
+            let u = q as f64 / (count + 1) as f64;
+            let s = at[i] + (at[i + 1] - at[i]) * u;
+            let p1 = &locals[i];
+            let p2 = &locals[i + 1];
+            let world: Vec<Vec<P3>> = (0..p1.len())
+                .map(|pi| {
+                    (0..p1[pi].len())
+                        .map(|j| {
+                            let (b1, b2) = (p1[pi][j], p2[pi][j]);
+                            let b0 = if i > 0 {
+                                locals[i - 1][pi][j]
+                            } else {
+                                b1 * 2.0 - b2
+                            };
+                            let b3 = if i + 2 < m {
+                                locals[i + 2][pi][j]
+                            } else {
+                                b2 * 2.0 - b1
+                            };
+                            let l = (b1 * 2.0
+                                + (b2 - b0) * u
+                                + (b0 * 2.0 - b1 * 5.0 + b2 * 4.0 - b3) * (u * u)
+                                + (b1 * 3.0 - b0 - b2 * 3.0 + b3) * (u * u * u))
+                                * 0.5;
+                            place(&l, s)
+                        })
+                        .collect()
+                })
+                .collect();
+            let (_, fr) = rail.frame(s);
+            rows.push((s, world, fr[2]));
+        }
+    }
+    let n = rows.len();
+    let patches: Vec<Vec<Vec<P3>>> = (0..flat.patches.len())
+        .map(|pi| rows.iter().map(|r| r.1[pi].clone()).collect())
+        .collect();
+    let centers: Vec<P3> = rows
+        .iter()
+        .map(|r| {
+            let pts: Vec<&P3> = r.1.iter().flatten().collect();
+            P3::from(pts.iter().fold(V3::zeros(), |a, p| a + p.coords) / pts.len().max(1) as f64)
+        })
+        .collect();
+    let samples = crate::loft::Samples {
+        patches,
+        periodic: flat.periodic,
+        centers,
+        normals: rows.iter().map(|r| r.2).collect(),
+        sources: flat.sources.clone(),
+    };
+    let total = at[m - 1] - at[0];
+    let vp: Vec<f64> = rows.iter().map(|r| (r.0 - at[0]) / total).collect();
+    debug_assert_eq!(vp.len(), n);
+    let mut built = skin_samples(k, spec, &samples, &vp, total, spec.body == BodyKind::Solid)?;
+    crate::native::unify::straighten(&mut built.body);
+    Ok(Tagged::from_built(built).into_result(k))
 }
 
 #[cfg(test)]

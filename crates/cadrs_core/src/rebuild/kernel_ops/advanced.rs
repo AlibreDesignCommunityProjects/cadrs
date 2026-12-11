@@ -690,9 +690,17 @@ impl Rebuilder {
             end: end(x.end, x.end_magnitude, end_dir),
             source: naming::stable_hash(id.0.as_bytes()),
         };
-        let tool = self
-            .kernel
-            .loft_with(&spec)
+        let path = if x.use_path {
+            self.path_curves(before, state, &x.path)?
+        } else {
+            Vec::new()
+        };
+        let made = if path.is_empty() {
+            self.kernel.loft_with(&spec)
+        } else {
+            self.kernel.loft_path(&spec, &path)
+        };
+        let tool = made
             .and_then(|r| self.name_new(state, op, &r))
             .map_err(|e| format!("Loft failed: {e}"))?;
         // The picked directions as arrows at the first and last profile, pointing along the

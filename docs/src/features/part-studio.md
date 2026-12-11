@@ -98,6 +98,11 @@ Loft makes a body that passes through a series of profiles.
   chain whose free end it meets (curves of the same sketch, or edges of the same part), or starts
   a profile of its own; picked again, it leaves its chain. A sketch of open curves picked in the
   feature list is a profile too, and sets the loft to Surface.
+- **Path**: turn it on and pick the **Loft path** (sketch curves, a whole sketch in the feature
+  list, part edges, or a curve such as a helix) to make the loft follow it, as a sweep does,
+  blending from one profile to the next on the way. The profiles go in order along the path;
+  each is placed where the path passes nearest its middle, so it needn't touch the path. Solid
+  and Surface only, through regions and faces.
 - **End conditions** shape the loft at its first and last profile (**Start profile condition**,
   **End profile condition**): **None**, **Normal to profile**, **Tangent to profile**, **Match
   tangent** and **Match curvature** (these two continue the faces next to a face profile), or

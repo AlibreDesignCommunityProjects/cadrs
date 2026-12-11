@@ -1268,6 +1268,7 @@ impl Feature {
                     }
                 }
                 curves.extend(x.guides.iter().flatten());
+                curves.extend(&x.path);
                 for p in curves {
                     match p {
                         crate::advanced::PathRef::Edge(e) => edge(e).into_iter().for_each(&mut add),

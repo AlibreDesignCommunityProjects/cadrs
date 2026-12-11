@@ -149,6 +149,8 @@ pub(crate) enum Role {
     /// P3.11: the loft's Start direction and End direction fields.
     LoftStartDirection,
     LoftEndDirection,
+    /// The loft's Path field.
+    LoftPath,
     SplitParts,
     SplitTool,
     // Selects

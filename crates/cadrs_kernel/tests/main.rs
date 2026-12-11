@@ -33,6 +33,7 @@ mod fingerprint;
 mod flush_cut_wall;
 mod fuzz_readers;
 mod helix_through;
+mod loft_path;
 mod issue_reports;
 mod mass_exact;
 mod measure;

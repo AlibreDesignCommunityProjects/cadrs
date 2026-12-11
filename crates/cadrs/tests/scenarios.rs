@@ -1582,6 +1582,13 @@ fn scenario_loft_surface_curves() {
     run_scenario("loft_surface_curves");
 }
 
+/// Loft › Path: ticking Path shows the Loft path field, and the loft follows the picked sketch.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_loft_path() {
+    run_scenario("loft_path");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps22_skip_instances() {

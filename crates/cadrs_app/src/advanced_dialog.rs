@@ -9,7 +9,7 @@
 //!   Keep profile orientation, Lock profile direction with its *Direction* field); Thin's
 //!   thicknesses; *Merge with all* and *Merge scope*.
 //! - **Loft** (`ex4-step9.png`): the tabs; *Profiles* in order, with the ↑↓ reorder button and
-//!   drag handles (PS20.2); **End conditions**: *Start profile condition* and *Start magnitude*,
+//!   drag handles (PS20.2); *Path* with its *Loft path* field; **End conditions**: *Start profile condition* and *Start magnitude*,
 //!   *End profile condition* and *End magnitude* (PS20.4); Thin; merge.
 //! - **Split** (PS18.5): *Parts or surfaces to split*, *Entity to split with*; P3.8: the Part / Face
 //!   tabs, *Keep tools*, *Trim to face boundaries* and *Keep both sides* with its flip.
@@ -50,8 +50,15 @@ pub(crate) fn layout(kind: &FeatureKind) -> Option<String> {
             x.body, x.op, x.control, x.merge_all, x.thin.mid_plane, x.thin.flip_wall
         ),
         FeatureKind::Loft(x) => format!(
-            "loft {:?} {:?} {:?} {:?} {} {} {}",
-            x.body, x.op, x.start, x.end, x.merge_all, x.thin.mid_plane, x.thin.flip_wall
+            "loft {:?} {:?} {:?} {:?} {} {} {} {}",
+            x.body,
+            x.op,
+            x.start,
+            x.end,
+            x.merge_all,
+            x.thin.mid_plane,
+            x.thin.flip_wall,
+            x.use_path
         ),
         FeatureKind::Split(x) => format!(
             "split {:?} {} {} {}",
@@ -208,6 +215,9 @@ pub(crate) fn items(
                 }
             })
             .collect(),
+        (FeatureKind::Loft(x), Role::LoftPath) => {
+            x.path.iter().map(|p| path_label(features, p)).collect()
+        }
         (FeatureKind::Loft(x), Role::MergeScope) => parts(&x.merge_scope),
         (FeatureKind::Split(x), Role::SplitParts) => match x.split_type {
             SplitType::Part => parts(&x.parts),
@@ -258,6 +268,7 @@ pub(crate) fn list_field(role: Role) -> Option<AppliedField> {
         Role::LoftProfiles => AppliedField::Profiles,
         Role::LoftStartDirection => AppliedField::LoftStartDirection,
         Role::LoftEndDirection => AppliedField::LoftEndDirection,
+        Role::LoftPath => AppliedField::LoftPath,
         Role::SplitParts => AppliedField::SplitParts,
         Role::SplitTool => AppliedField::SplitTool,
         r => return crate::pattern_dialog::list_field(r),
@@ -608,6 +619,22 @@ pub(crate) fn body(
                 if x.body == BodyType::Thin {
                     thin_rows(b, t, "loft", &x.thin);
                 }
+                b.spawn(
+                    OptionRow::new("loft-path", tr("model-loft-path"))
+                        .checked(x.use_path)
+                        .build(t),
+                );
+                if x.use_path {
+                    list(
+                        b,
+                        t,
+                        "loft-path-field",
+                        &tr("model-loft-path-field"),
+                        Role::LoftPath,
+                        items_of(Role::LoftPath),
+                        field == AppliedField::LoftPath,
+                    );
+                }
                 b.spawn(Node {
                     align_items: AlignItems::Center,
                     column_gap: Val::Px(4.0),
@@ -892,6 +919,10 @@ pub(crate) fn checkbox(k: &mut FeatureKind, name: &str, on: bool) -> Option<&'st
             x.merge_all = on;
             Some("Merge with all")
         }
+        (FeatureKind::Loft(x), "loft-path-checkbox") => {
+            x.use_path = on;
+            Some("Loft path")
+        }
         (k, "sweep-mid-plane-checkbox" | "loft-mid-plane-checkbox") => {
             thin_of(k)?.mid_plane = on;
             Some("Mid plane")
@@ -920,6 +951,7 @@ pub(crate) fn is_checkbox(name: &str) -> bool {
             | "plane-flip-alignment-checkbox"
             | "sweep-merge-all-checkbox"
             | "loft-merge-all-checkbox"
+            | "loft-path-checkbox"
             | "sweep-mid-plane-checkbox"
             | "loft-mid-plane-checkbox"
             | "split-keep-tools-checkbox"
@@ -1045,6 +1077,9 @@ pub(crate) fn remove(k: &mut FeatureKind, role: Role, i: usize) {
         }
         (FeatureKind::Loft(x), Role::LoftStartDirection) => x.start_direction = None,
         (FeatureKind::Loft(x), Role::LoftEndDirection) => x.end_direction = None,
+        (FeatureKind::Loft(x), Role::LoftPath) => {
+            take(&mut x.path, i);
+        }
         (FeatureKind::Loft(x), Role::MergeScope) => {
             take(&mut x.merge_scope, i);
         }

@@ -257,13 +257,19 @@ impl GussetPosition {
 }
 
 /// A section kept in the feature itself (a Custom profile with no sketch of this document): one
-/// taken from another document's profile library, as an imported frame's is.
+/// taken from another document's profile library, as an imported frame's is, or from the
+/// person's own ([`crate::frame_library`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LibraryProfile {
     /// Its name in the cut list ("Round tube 1.375 OD x 0.049").
     pub name: String,
     /// The section in its own coordinates (mm), the path through its origin.
     pub regions: Vec<Region>,
+    /// The family and size in the person's library it came from (empty: an imported one).
+    #[serde(default)]
+    pub family: String,
+    #[serde(default)]
+    pub size: String,
 }
 
 /// A Frame feature.
@@ -519,6 +525,16 @@ impl FrameFeature {
             ProfileFamily::Channel | ProfileFamily::IBeam => self.size.clone(),
             ProfileFamily::TSlot => format!("T-slot {}", self.size),
             f => format!("{} {}", f.label(), self.size),
+        }
+    }
+
+    /// The section from the person's profile library: its family and size.
+    pub fn library_size(&self) -> Option<(&str, &str)> {
+        match (&self.library, self.sketch, self.family) {
+            (Some(l), None, ProfileFamily::Custom) if !l.family.is_empty() => {
+                Some((l.family.as_str(), l.size.as_str()))
+            }
+            _ => None,
         }
     }
 

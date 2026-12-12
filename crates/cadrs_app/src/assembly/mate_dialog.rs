@@ -418,6 +418,8 @@ pub fn edit_mate(world: &mut World, id: MateId) {
     let MateKind::Mate(m) = &f.kind else {
         if matches!(f.kind, MateKind::Replicate(_)) {
             super::replicate_dialog::edit(world, id);
+        } else if matches!(f.kind, MateKind::Pattern(_)) {
+            super::instance_pattern::edit(world, id);
         } else if matches!(f.kind, MateKind::Relation(_)) {
             super::relation_dialog::edit(world, id);
         } else if matches!(f.kind, MateKind::Variable(_)) {
@@ -857,6 +859,10 @@ fn on_button(a: On<bevy::ui_widgets::Activate>, q: Query<&Name>, mut commands: C
     // The toolbar's mate buttons and Group.
     if let Some(t) = toolbar_type(name.as_str()) {
         commands.queue(move |world: &mut World| open_mate_dialog(world, t));
+        return;
+    }
+    if let Some(t) = super::instance_pattern::toolbar_type(name.as_str()) {
+        commands.queue(move |world: &mut World| super::instance_pattern::open(world, t));
         return;
     }
     // P3B.9: the relation buttons, and the Relations button's menu of them.

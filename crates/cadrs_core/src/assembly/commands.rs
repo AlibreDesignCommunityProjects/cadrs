@@ -241,6 +241,31 @@ impl Command for DeleteInstances {
                 with.extend(r.instances.iter().copied());
             }
         }
+        // A pattern's copies of a seed that goes go with it.
+        for p in asm.mates.iter().filter_map(|f| f.pattern()) {
+            with.extend(
+                p.copies
+                    .iter()
+                    .filter(|c| gone.contains(&c.seed))
+                    .map(|c| c.instance),
+            );
+        }
+        // A pattern whose direction is on an instance that goes keeps it where it is now.
+        let poses: std::collections::HashMap<InstanceId, super::Pose> =
+            asm.instances.iter().map(|i| (i.id, i.pose)).collect();
+        for f in asm.mates.iter_mut() {
+            if let MateKind::Pattern(p) = &mut f.kind
+                && !p.direction.is_origin()
+                && gone.contains(&p.direction.instance)
+            {
+                let pose = poses
+                    .get(&p.direction.instance)
+                    .copied()
+                    .unwrap_or_default();
+                let frame = p.direction.local_frame(None).moved(&pose);
+                p.direction = super::connector::MateConnector::at(InstanceId::ORIGIN, frame);
+            }
+        }
         gone.extend(with.iter().copied());
         let gone_top: Vec<InstanceId> = self.instances.iter().chain(with.iter()).copied().collect();
         asm.instances.retain(|i| !gone_top.contains(&i.id));
@@ -282,6 +307,12 @@ impl Command for DeleteInstances {
                 let mut k = keep.iter();
                 r.instances.retain(|_| *k.next().unwrap_or(&true));
                 !r.instances.is_empty()
+            }
+            MateKind::Pattern(p) => {
+                p.seeds.retain(|i| !gone.contains(i));
+                p.copies
+                    .retain(|c| !gone.contains(&c.instance) && !gone.contains(&c.seed));
+                !p.seeds.is_empty()
             }
         });
         // A Replicate whose seed mate went goes too.
@@ -464,9 +495,10 @@ fn check_feature(doc: &Document, element: ElementId, f: &MateFeature) -> Result<
                 )));
             }
         }
-        MateKind::Group { .. } | MateKind::Replicate(_) | MateKind::Fix { .. } => {
-            check_ids(asm, &f.instances())?
-        }
+        MateKind::Group { .. }
+        | MateKind::Replicate(_)
+        | MateKind::Pattern(_)
+        | MateKind::Fix { .. } => check_ids(asm, &f.instances())?,
         // P3B.9: a relation's mates must be there and fit its type.
         MateKind::Relation(r) => {
             if let Some(why) = super::relation::check(r, &asm.mates) {
@@ -719,6 +751,11 @@ impl Command for DeleteMateFeatures {
                 && (self.mates.contains(&f.id) || self.mates.contains(&r.seed_mate))
             {
                 copies.extend(r.instances.iter().copied());
+            }
+            if let MateKind::Pattern(p) = &f.kind
+                && self.mates.contains(&f.id)
+            {
+                copies.extend(p.instances());
             }
         }
         // A Fix deleted lets its instance go.

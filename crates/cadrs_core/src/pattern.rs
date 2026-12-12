@@ -540,6 +540,9 @@ pub struct InstanceDot {
     pub index: [u32; 2],
     pub at: Vec3,
     pub skipped: bool,
+    /// The rigid motion from the seeds' place to this instance's (Part Studio coordinates).
+    #[serde(default)]
+    pub motion: crate::assembly::Pose,
 }
 
 /// A skipped instance as the dialog lists it: "(2, 0)".

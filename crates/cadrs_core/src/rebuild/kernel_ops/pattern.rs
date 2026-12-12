@@ -640,6 +640,7 @@ impl Rebuilder {
                 index: i.index,
                 at: arr(i.motion.point(&Point3::from(reference)).coords),
                 skipped: x.is_skipped(i.index[0], i.index[1]),
+                motion: pose_of(&i.motion),
             })
             .collect();
         let make: Vec<Instance> = all

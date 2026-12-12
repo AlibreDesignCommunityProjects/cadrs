@@ -140,6 +140,7 @@ pub(crate) fn mate_icon(f: &MateFeature) -> &'static str {
         MateKind::Group { .. } => "group",
         MateKind::Relation(_) => "relations",
         MateKind::Replicate(_) => "replicate",
+        MateKind::Pattern(p) => crate::assembly::instance_pattern::icon(p.pattern_type),
         MateKind::Variable(_) => "variables",
         MateKind::Fix { .. } => "constraint-fix",
     }

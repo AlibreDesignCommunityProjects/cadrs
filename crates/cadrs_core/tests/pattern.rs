@@ -391,6 +391,16 @@ fn circular_feature_pattern_of_a_hole() {
         .filter(|f| f.name.op == pat.0)
         .count();
     assert_eq!(names, 10, "two faces (wall and point) per copy");
+    // Each instance's motion, as a pattern-driven assembly pattern reads it.
+    let src = cadrs_core::assembly::pattern::PatternSource::read(&d.build(), pat).unwrap();
+    assert_eq!(src.motions.len(), 5);
+    for (k, m) in src.motions.iter().enumerate() {
+        let a = ((k + 1) as f64 * 60.0).to_radians();
+        let q = m.apply([30.0, 0.0, 5.0]);
+        close(q[0], 30.0 * a.cos(), 1e-9);
+        close(q[1], 30.0 * a.sin(), 1e-9);
+        close(q[2], 5.0, 1e-9);
+    }
     p.reapply = true;
     d.set(pat, FeatureKind::Pattern(p.clone()));
     close(d.volume(), plate - 6.0 * v, 1e-6);

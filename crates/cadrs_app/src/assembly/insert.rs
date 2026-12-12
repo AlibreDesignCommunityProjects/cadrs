@@ -1353,7 +1353,9 @@ fn insert_pointer(
 fn update_ghosts(world: &mut World) {
     let Some(s) = world.get_resource::<InsertSession>().cloned() else {
         // The Replicate dialog previews its copies as ghosts too (P3B.8).
-        if world.contains_resource::<super::replicate_dialog::ReplicateSession>() {
+        if world.contains_resource::<super::replicate_dialog::ReplicateSession>()
+            || world.contains_resource::<super::instance_pattern::PatternSession>()
+        {
             return;
         }
         let mut a = world.resource_mut::<super::AssemblyParts>();

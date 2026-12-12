@@ -1285,6 +1285,7 @@ shell-tool-cut-list = Cut list
 shell-tool-direct-edit = Move face, Delete face, Simplify
 shell-tool-linear-pattern = Linear pattern
 shell-tool-circular-pattern = Circular pattern
+shell-tool-driven-pattern = Pattern driven pattern: a copy at each instance of a part's pattern
 shell-tool-curve-pattern = Curve pattern
 shell-tool-mirror = Mirror
 shell-tool-boolean = Boolean (Union, Subtract, Intersect)
@@ -3946,6 +3947,21 @@ asm-replicate-all-matching = All matching on the part
 asm-instance-count-one = 1 instance
 # { $count } is how many instances (not 1).
 asm-instance-count = { $count } instances
+# The assembly's Linear, Circular and Pattern driven pattern dialogs.
+asm-pattern-seeds-placeholder = Instances to pattern
+asm-pattern-direction-placeholder = Direction: an edge, face or axis
+asm-pattern-axis-placeholder = Axis: an edge, cylinder or axis
+asm-pattern-source-placeholder = A hole or copy of a part's pattern
+asm-pattern-distance = Distance
+asm-pattern-total-angle = Total angle
+asm-pattern-equal-spacing = Equal spacing
+asm-pattern-opposite = Opposite direction
+# { $axis } is X, Y or Z.
+asm-pattern-origin-axis = Origin { $axis } axis
+asm-pattern-edge = Edge
+asm-pattern-axis = Axis
+asm-pattern-face-normal = Face normal
+asm-pattern-part-pattern = Part pattern
 
 ## crates/cadrs_app/src/assembly/standard.rs
 # Standard content (library parts): the standard a part follows (ANSI, ISO…).

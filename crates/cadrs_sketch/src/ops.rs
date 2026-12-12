@@ -293,6 +293,14 @@ pub enum SketchOp {
     UseConstruction {
         items: Vec<(crate::projection::Projected, crate::Link)>,
     },
+    /// [`SketchOp::UseConstruction`] as [`crate::Sketch::references`]: outside geometry a
+    /// constraint or dimension refers to, not drawn, but for its points at `shown` (sketch
+    /// points placed on them).
+    UseReference {
+        items: Vec<(crate::projection::Projected, crate::Link)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shown: Vec<Vec2>,
+    },
     /// Pastes a copied sketch's geometry, constraints and dimensions (P3D.1, the feature
     /// menu's Copy sketch), moved by `offset` (see [`crate::edit::paste`]).
     Paste { sketch: Box<Sketch>, offset: Vec2 },
@@ -376,14 +384,21 @@ impl SketchOp {
             SketchOp::Split { .. } => "Split".into(),
             SketchOp::AddText { .. } => "Add text".into(),
             SketchOp::EditText { .. } => "Edit text".into(),
-            SketchOp::Use { .. } | SketchOp::UseConstruction { .. } => "Use".into(),
+            SketchOp::Use { .. }
+            | SketchOp::UseConstruction { .. }
+            | SketchOp::UseReference { .. } => "Use".into(),
             SketchOp::NormalToPlane { .. } => "Add normal".into(),
             SketchOp::Paste { .. } => "Paste sketch".into(),
             SketchOp::OffsetLoop { .. } => "Offset".into(),
             // The edit itself, not the part edges it uses on the way.
             SketchOp::Batch(ops) => ops
                 .iter()
-                .find(|o| !matches!(o, SketchOp::UseConstruction { .. }))
+                .find(|o| {
+                    !matches!(
+                        o,
+                        SketchOp::UseConstruction { .. } | SketchOp::UseReference { .. }
+                    )
+                })
                 .or(ops.first())
                 .map_or_else(|| "Edit".into(), |o| o.label()),
             SketchOp::AddSpline { .. } => "Add spline".into(),
@@ -401,6 +416,9 @@ impl SketchOp {
         let old: Vec<(DimensionId, Dimension)> =
             s.dimensions.iter().map(|(k, d)| (k, *d)).collect();
         self.apply_raw(s)?;
+        if self.removes() {
+            s.prune_references();
+        }
         s.fix_angle_turns();
         let changed: Vec<(DimensionId, f64, f64)> = old
             .into_iter()
@@ -1258,6 +1276,16 @@ impl SketchOp {
             SketchOp::Use { items } => {
                 let mut added = 0;
                 for (shape, link) in items {
+                    // A hidden reference to it already: shown, as regular geometry.
+                    if s.show_reference(*link) {
+                        if let Some(c) = s.linked_curve(*link)
+                            && let Some(c) = s.curves.get_mut(c)
+                        {
+                            c.construction = false;
+                        }
+                        added += 1;
+                        continue;
+                    }
                     // A part vertex is a point; anything else a curve.
                     let new = match shape {
                         crate::projection::Projected::Point(p) => {
@@ -1274,14 +1302,30 @@ impl SketchOp {
             }
             SketchOp::UseConstruction { items } => {
                 for (shape, link) in items {
-                    if let crate::projection::Projected::Point(p) = shape {
-                        s.add_projected_point(*p, *link);
-                        continue;
+                    // A hidden reference to it already: shown.
+                    s.show_reference(*link);
+                    use_construction(s, shape, *link);
+                }
+                Ok(())
+            }
+            SketchOp::UseReference { items, shown } => {
+                for (shape, link) in items {
+                    match use_construction(s, shape, *link) {
+                        Some(crate::SketchEntity::Curve(c)) => {
+                            s.references.curves.insert(c, ());
+                            for p in s.curve_points(c) {
+                                s.references.points.insert(p, ());
+                            }
+                        }
+                        Some(crate::SketchEntity::Point(p)) => {
+                            s.references.points.insert(p, ());
+                        }
+                        _ => {}
                     }
-                    if let Some(c) = s.add_projected(shape.clone(), *link)
-                        && let Some(c) = s.curves.get_mut(c)
-                    {
-                        c.construction = true;
+                }
+                for at in shown {
+                    if let Some(p) = s.point_at(*at, crate::MERGE_EPS) {
+                        s.references.points.remove(p);
                     }
                 }
                 Ok(())
@@ -1309,6 +1353,40 @@ impl SketchOp {
                 }
                 Ok(())
             }
+        }
+    }
+}
+
+/// Uses `shape` as construction (a point alone for a point), unless `link` is used already:
+/// the new curve or point.
+fn use_construction(
+    s: &mut Sketch,
+    shape: &crate::projection::Projected,
+    link: crate::Link,
+) -> Option<crate::SketchEntity> {
+    if let crate::projection::Projected::Point(p) = shape {
+        return s
+            .add_projected_point(*p, link)
+            .map(crate::SketchEntity::Point);
+    }
+    let c = s.add_projected(shape.clone(), link)?;
+    if let Some(curve) = s.curves.get_mut(c) {
+        curve.construction = true;
+    }
+    Some(crate::SketchEntity::Curve(c))
+}
+
+impl SketchOp {
+    /// Whether the edit deletes anything a reference could have been kept for
+    /// ([`Sketch::prune_references`]).
+    fn removes(&self) -> bool {
+        match self {
+            SketchOp::Delete { .. }
+            | SketchOp::SplitPoint { .. }
+            | SketchOp::Trim { .. }
+            | SketchOp::DeletePattern { .. } => true,
+            SketchOp::Batch(ops) => ops.iter().any(SketchOp::removes),
+            _ => false,
         }
     }
 }

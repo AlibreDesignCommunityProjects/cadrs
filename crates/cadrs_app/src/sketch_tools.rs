@@ -357,9 +357,10 @@ pub(crate) fn session_plane(
 /// The geometry of the sketch being edited.
 /// The edited sketch with the geometry outside it that it can snap, constrain and dimension to
 /// ([`cadrs_sketch::external`]), made again when the sketch changes: the part edges in its
-/// plane and the shown earlier sketches' points and curves; while a constraint tool or the
-/// Dimension tool is active, the earlier parts' edges and corners too
-/// ([`crate::sketch_links::outside_refs`], issue #509).
+/// plane and the shown earlier sketches' points and curves; while a constraint tool, the
+/// Dimension tool or a drawing tool is active, the earlier parts' edges and corners too
+/// ([`crate::sketch_links::outside_refs`], issue #509; drawing tools only with
+/// `Preferences::sketch_snap_to_parts`).
 #[derive(Resource, Default)]
 pub struct ExternalSnap {
     /// The sketch it was made from, and the copy (none with nothing outside to snap to).
@@ -368,9 +369,34 @@ pub struct ExternalSnap {
         Sketch,
         Option<cadrs_sketch::external::External>,
     )>,
-    /// What else the copy was made from: with the parts' edges or not, the parts' version, the
-    /// sketches hidden and the planes taken.
-    key: (bool, u64, usize, u64),
+    /// What else the copy was made from: with the planes or not and the parts' edges or not,
+    /// the parts' version, the sketches hidden and the planes taken.
+    key: ((bool, bool), u64, usize, u64),
+}
+
+/// True for a tool that places new geometry where inference puts it.
+fn draws(tool: SketchTool) -> bool {
+    use SketchTool as T;
+    matches!(
+        tool,
+        T::Line
+            | T::MidpointLine
+            | T::CornerRectangle
+            | T::CenterRectangle
+            | T::AlignedRectangle
+            | T::Circle
+            | T::ThreePointCircle
+            | T::Ellipse
+            | T::Arc
+            | T::TangentArc
+            | T::CenterArc
+            | T::Polygon
+            | T::CircumscribedPolygon
+            | T::Spline
+            | T::Bezier
+            | T::Point
+            | T::Slot
+    )
 }
 
 impl ExternalSnap {
@@ -391,6 +417,7 @@ fn sync_external_snap(
     cache: Res<crate::parts::PartCache>,
     tool: Res<ActiveSketchTool>,
     planes_shown: Res<crate::viewport::PlanesVisible>,
+    prefs: Option<Res<crate::preferences_ui::LocalPreferences>>,
     mut snap: ResMut<ExternalSnap>,
 ) {
     let Some(sketch) = session_sketch(session.as_deref(), doc.as_deref()) else {
@@ -409,6 +436,9 @@ fn sync_external_snap(
         SketchTool::Dimension => true,
         _ => false,
     };
+    // Drawing tools snap and constrain to them too, unless the preference is off.
+    let parts =
+        wide || (draws(tool.tool) && prefs.as_ref().is_none_or(|p| p.0.sketch_snap_to_parts));
     // The shown planes too (#216), as the lines where they cut the sketch.
     let planes = doc
         .as_deref()
@@ -429,7 +459,7 @@ fn sync_external_snap(
             })
     });
     let key = (
-        wide,
+        (wide, parts),
         cache.parts.version(),
         cache.hidden_sketches.len(),
         planes_key,
@@ -468,7 +498,7 @@ fn sync_external_snap(
                 .map(|p| {
                     let frame = p.frame();
                     let mut refs =
-                        crate::sketch_links::outside_refs(features, feature, &frame, &cache, wide);
+                        crate::sketch_links::outside_refs(features, feature, &frame, &cache, parts);
                     refs.extend(crate::sketch_links::plane_refs(&planes, &frame));
                     refs
                 })

@@ -2100,7 +2100,14 @@ fn on_context_action(
         // The document's own folder (`<documents>/<id>`: its document.ron, thumbnails, blobs).
         "ctx-open-folder" => open_folder(&store.0.doc_dir(id)),
         "ctx-rename" => open_rename_dialog(&mut commands, &theme, &entry),
-        "ctx-copy" => open_copy_dialog(&mut commands, &theme, &entry),
+        "ctx-copy" => {
+            let numbered = store
+                .0
+                .load(id)
+                .map(|f| crate::copy_part_numbers::numbered_in(&f.document).len())
+                .unwrap_or(0);
+            open_copy_dialog(&mut commands, &theme, &entry, numbered)
+        }
         "ctx-trash" => open_trash_dialog(&mut commands, &theme, &entry),
         "ctx-transfer" => commands
             .queue(move |world: &mut World| crate::collab::share_dialog::open_transfer(world, id)),
@@ -2310,10 +2317,14 @@ fn confirm_dialog(world: &mut World) {
             if name.trim().is_empty() {
                 return;
             }
+            let renumber = crate::copy_part_numbers::renumber_chosen(world);
             close_dialogs(world);
             let id = DocumentId::new();
             match store.copy_document(source, id, &name, &user, now) {
                 Ok(entry) => {
+                    if renumber {
+                        crate::copy_part_numbers::renumber_stored(world, &store, id);
+                    }
                     world
                         .resource_mut::<DocLibrary>()
                         .execute(&store, &AddEntry { entry });
@@ -2598,8 +2609,14 @@ fn open_rename_dialog(commands: &mut Commands, theme: &Theme, entry: &DocumentEn
     ));
 }
 
-/// Copy…: the new document's name, prefilled "Copy of <name>" and selected.
-fn open_copy_dialog(commands: &mut Commands, theme: &Theme, entry: &DocumentEntry) {
+/// Copy…: the new document's name, prefilled "Copy of <name>" and selected, and what to do with
+/// its `numbered` part numbers.
+fn open_copy_dialog(
+    commands: &mut Commands,
+    theme: &Theme,
+    entry: &DocumentEntry,
+    numbered: usize,
+) {
     let t = theme.clone();
     let tb = theme.clone();
     let tf = theme.clone();
@@ -2617,6 +2634,9 @@ fn open_copy_dialog(commands: &mut Commands, theme: &Theme, entry: &DocumentEntr
                         .autofocus()
                         .build(&tb),
                 );
+                if numbered > 0 {
+                    crate::copy_part_numbers::spawn_choice(b, &tb, numbered);
+                }
             })
             .footer(move |f| dialog_buttons(f, &tf, "copy-dialog", "common-copy"))
             .build(&t),

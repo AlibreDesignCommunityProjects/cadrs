@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 use cadrs_core::part_numbering::NumberingScheme;
-use cadrs_core::properties::{GenerateMissingPartNumbers, PropertyOwner};
+use cadrs_core::properties::{GenerateMissingPartNumbers, PropertyOwner, RenumberParts};
 
 use crate::DocumentStore;
 
@@ -79,6 +79,30 @@ pub fn generate(
     }
     given_up_to(world, next);
     Some(plan)
+}
+
+/// Gives `owners` the next numbers in place of the ones they have, one undo step, and moves the
+/// scheme on. False if the command failed.
+pub fn regenerate(
+    world: &mut World,
+    owners: Vec<PropertyOwner>,
+    run: impl FnOnce(&mut World, &RenumberParts) -> bool,
+) -> bool {
+    let cmd = RenumberParts {
+        owners,
+        scheme: command(world, Vec::new()).scheme,
+    };
+    let Some(next) = world
+        .get_resource::<crate::ActiveDocument>()
+        .map(|d| cmd.next(&d.doc))
+    else {
+        return false;
+    };
+    if !run(world, &cmd) {
+        return false;
+    }
+    given_up_to(world, next);
+    true
 }
 
 #[cfg(test)]

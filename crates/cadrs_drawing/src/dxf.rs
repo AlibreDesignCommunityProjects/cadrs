@@ -373,7 +373,7 @@ pub fn write_dxf_version(page: &Page, version: DxfVersion) -> String {
             if flat_page {
                 used(*l)
             } else {
-                !l.is_flat() || used(*l)
+                !(l.is_flat() || *l == Layer::Trail) || used(*l)
             }
         })
         .collect();

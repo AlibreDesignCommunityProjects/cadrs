@@ -927,3 +927,79 @@ fn assembly_views_show_exploded_views_and_named_positions() {
     assert_ne!(a2, a1);
     assert_eq!(r2, r1);
 }
+
+/// #267: an assembly view of an exploded view draws each moved instance's trail line, from the
+/// middle of its parts as assembled to where they are exploded, chain-dashed; hiding them, or a
+/// view as assembled, draws none.
+#[test]
+fn exploded_assembly_views_draw_trail_lines() {
+    use cadrs_core::assembly::explode::{
+        ExplodeMotion, ExplodeStep, ExplodedView, ExplodedViewId, SetExplodedView,
+    };
+    use cadrs_drawing::view::{Arrangement, LineKind, trail_lines};
+    let mut doc = ex2_doc();
+    let mut h = History::default();
+    let exploded = ExplodedViewId::from_u128(0xe2);
+    let mut view = ExplodedView::new(exploded, "Exploded view 1");
+    view.steps.push(ExplodeStep {
+        instances: vec![ua::CENTRE_BLOCK],
+        motion: ExplodeMotion::Translate {
+            direction: [0.0, 0.0, 1.0],
+            distance: 100.0,
+        },
+    });
+    h.execute(
+        &mut doc,
+        &SetExplodedView {
+            element: ua::ASSEMBLY,
+            view,
+        },
+    )
+    .unwrap();
+    let state = AssemblyState::of(&doc, ua::ASSEMBLY).unwrap();
+    let shown = state.arranged(Some(Arrangement::Exploded(exploded.0)));
+    assert_eq!(shown.trails.len(), 1);
+    assert!(shown.trails[0].occurrences.contains(&ua::CENTRE_BLOCK));
+    assert!(state.arranged(None).trails.is_empty());
+    let mut v = View::base(
+        ObjectRef {
+            element: ua::ASSEMBLY.0,
+            part: None,
+        },
+        NamedView::Front,
+        Scale::new(1, 2),
+        [100.0, 110.0],
+    );
+    v.arrangement = Some(Arrangement::Exploded(exploded.0));
+    let g = da::project(&state, &v).expect("it projects");
+    assert_eq!(g.trails.len(), 1, "{:?}", g.trails);
+    let t = &g.trails[0];
+    let (a, b) = (t[0], t[t.len() - 1]);
+    // Straight up 100 mm (Front: model z is the view's y).
+    assert!(
+        (a[0] - b[0]).abs() < 1e-6 && (b[1] - a[1] - 100.0).abs() < 1e-6,
+        "{a:?} {b:?}"
+    );
+    // It ends in the middle of the exploded block's outline.
+    let (lo, hi) = g.bounds.unwrap();
+    assert!(b[0] > lo[0] && b[0] < hi[0] && b[1] > lo[1] && b[1] < hi[1]);
+    let lines = trail_lines(&v, &g.trails);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].kind, LineKind::Trail);
+    assert!(LineKind::Trail.pattern().is_some_and(|p| p.len() == 4));
+    // On the sheet at 1:2.
+    let p = &lines[0].points;
+    assert!(((p[p.len() - 1][1] - p[0][1]) - 50.0).abs() < 1e-6);
+    let hidden = View {
+        trails: false,
+        ..v.clone()
+    };
+    assert!(trail_lines(&hidden, &g.trails).is_empty());
+    let assembled = View {
+        arrangement: None,
+        ..v.clone()
+    };
+    assert!(trail_lines(&assembled, &g.trails).is_empty());
+    // The export draws them on a layer of their own.
+    assert!(cadrs_drawing::export::Layer::Trail.linetype() == "CENTER");
+}

@@ -2825,6 +2825,8 @@ impl Rebuilder {
     ) -> Result<crate::views::ViewGeometry, String> {
         let mut out = crate::views::ViewGeometry::default();
         let mut moved: Vec<Part> = Vec::new();
+        // Each shown occurrence's bounds as placed, for the trail lines.
+        let mut boxes: HashMap<crate::assembly::InstanceId, ([f64; 3], [f64; 3])> = HashMap::new();
         let mut tris: Vec<crate::views::ShadedTriangle> = Vec::new();
         // Each triangle's body (its index in `bodies`), for `hide_occluded_pieces`.
         let mut owners: Vec<Option<usize>> = Vec::new();
@@ -2848,6 +2850,16 @@ impl Rebuilder {
                 };
                 let mut q = p.clone();
                 q.solid = Arc::new(crate::assembly::transform_solid(&p.solid, &o.pose)).into();
+                if !st.trails.is_empty() {
+                    let mut b = ([f64::MAX; 3], [f64::MIN; 3]);
+                    for v in &q.solid.positions {
+                        for k in 0..3 {
+                            b.0[k] = b.0[k].min(v[k]);
+                            b.1[k] = b.1[k].max(v[k]);
+                        }
+                    }
+                    boxes.insert(o.id, b);
+                }
                 // The triangles shade a shaded view, and give every assembly view the depths
                 // that check its edges' visibility (`hide_occluded_pieces`).
                 let shaded =
@@ -2903,6 +2915,30 @@ impl Rebuilder {
             return Err("The assembly has no parts to show".into());
         }
         let refs: Vec<&Part> = moved.iter().collect();
+        // Each trail ends at the middle of its instance's parts as exploded.
+        for t in &st.trails {
+            let mut b = ([f64::MAX; 3], [f64::MIN; 3]);
+            for (lo, hi) in t.occurrences.iter().filter_map(|o| boxes.get(o)) {
+                for k in 0..3 {
+                    b.0[k] = b.0[k].min(lo[k]);
+                    b.1[k] = b.1[k].max(hi[k]);
+                }
+            }
+            if b.0[0] > b.1[0] {
+                continue;
+            }
+            let mid = [0, 1, 2].map(|k| (b.0[k] + b.1[k]) / 2.0);
+            for l in t.polylines(mid) {
+                out.trails.push(
+                    l.iter()
+                        .map(|p| {
+                            let q = req.frame.to_2d(&nalgebra::Point3::new(p[0], p[1], p[2]));
+                            [q.x, q.y]
+                        })
+                        .collect(),
+                );
+            }
+        }
         out.bounds = crate::views::mesh_bounds(&refs, &req.frame);
         // (Only solids are here: a mesh part, such as a board's component, has no body to move.)
         if req.cut.is_none() {

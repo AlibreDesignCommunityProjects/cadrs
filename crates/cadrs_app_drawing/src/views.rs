@@ -900,6 +900,9 @@ fn view_strokes(
         };
         push_line(strokes, &l.points, l.kind, c);
     }
+    for l in cadrs_drawing::view::trail_lines(v, &g.trails) {
+        push_line(strokes, &l.points, l.kind, color);
+    }
     // A flat pattern's bend lines, in their own pens unless highlighted (P3I.7).
     strokes.extend(super::flat_views::bend_strokes(
         v,

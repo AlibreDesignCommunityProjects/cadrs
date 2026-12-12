@@ -1433,16 +1433,30 @@ struct ExplodeDraw {
 
 fn draw(d: Option<Res<ExplodeDraw>>, mut gz: Gizmos<TrailGizmos>) {
     let Some(d) = d else { return };
+    // Dash-dot (screen px at the view's scale), running on along each polyline.
+    let pattern = [12.0, 4.0, 2.0, 4.0].map(|p| p * d.scale);
     for (pts, col) in &d.lines {
-        // Dashed, as Onshape draws its trail lines.
+        let (mut k, mut left) = (0, pattern[0]);
         for w in pts.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            let v = b - a;
-            let n = (v.length() / (6.0 * d.scale)).ceil().max(1.0) as usize;
-            for k in (0..n).step_by(2) {
-                let s0 = k as f32 / n as f32;
-                let s1 = ((k + 1) as f32 / n as f32).min(1.0);
-                gz.line(a + v * s0, a + v * s1, *col);
+            let (mut a, b) = (w[0], w[1]);
+            let mut rest = a.distance(b);
+            let dir = (b - a).normalize_or_zero();
+            for _ in 0..10_000 {
+                if rest <= 0.0 {
+                    break;
+                }
+                let step = left.min(rest);
+                let next = a + dir * step;
+                if k % 2 == 0 {
+                    gz.line(a, next, *col);
+                }
+                a = next;
+                rest -= step;
+                left -= step;
+                if left <= 0.0 {
+                    k = (k + 1) % pattern.len();
+                    left = pattern[k];
+                }
             }
         }
     }

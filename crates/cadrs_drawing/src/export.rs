@@ -63,10 +63,12 @@ pub enum Layer {
     FormCentermark,
     /// The outer diameters of counterbored and countersunk holes in a flat pattern.
     FlatCbore,
+    /// Exploded views' trail lines (written to a DXF only when used).
+    Trail,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 24] = [
+    pub const ALL: [Layer; 25] = [
         Layer::Border,
         Layer::Visible,
         Layer::Hidden,
@@ -91,6 +93,7 @@ impl Layer {
         Layer::FormOutline,
         Layer::FormCentermark,
         Layer::FlatCbore,
+        Layer::Trail,
     ];
 
     pub fn name(self) -> &'static str {
@@ -119,6 +122,7 @@ impl Layer {
             Layer::FormOutline => "FORM_OUTLINES",
             Layer::FormCentermark => "FORM_CENTERMARKS",
             Layer::FlatCbore => "CBORE_CSINK",
+            Layer::Trail => "TRAIL",
         }
     }
 
@@ -129,7 +133,7 @@ impl Layer {
             Layer::Phantom => "PHANTOM",
             // Bend centrelines (the flat export, P3I.6, and flat pattern views, P3I.7): CENTER,
             // up and down told apart by their layers' colours.
-            Layer::BendUp | Layer::BendDown => "CENTER",
+            Layer::BendUp | Layer::BendDown | Layer::Trail => "CENTER",
             _ => "CONTINUOUS",
         }
     }
@@ -562,6 +566,7 @@ pub fn sheet_page(d: &Drawing, index: usize, ctx: &PageContext) -> Page {
                 LineKind::Tangent => Layer::Tangent,
                 LineKind::Phantom => Layer::Phantom,
                 LineKind::Sketch => Layer::Sketch,
+                LineKind::Trail => Layer::Trail,
             };
             let pen = Pen {
                 width: l.kind.weight().mm(),
@@ -580,6 +585,17 @@ pub fn sheet_page(d: &Drawing, index: usize, ctx: &PageContext) -> Page {
                 Some(s) => page.stroke(s, pen),
                 None => page.polyline(l.points, pen),
             }
+        }
+        for l in crate::view::trail_lines(v, input.model.trails()) {
+            page.polyline(
+                l.points,
+                Pen {
+                    width: Weight::Thin.mm(),
+                    color: INK,
+                    dash: LineKind::Trail.pattern().map(|p| p.to_vec()),
+                    layer: Layer::Trail,
+                },
+            );
         }
         for s in &input.sketches {
             page.polyline(

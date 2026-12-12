@@ -212,6 +212,10 @@ pub struct InsertViewState {
     /// (`None`: as assembled, #267).
     pub arrangements: Vec<(ElementId, Vec<(Arrangement, String)>)>,
     pub arrangement: Option<Arrangement>,
+    /// Each Part Studio's and assembly's named views (saved cameras), and the one the view is to
+    /// be seen from (`None`: [`Self::orientation`]).
+    pub model_views: Vec<(ElementId, Vec<(String, cadrs_drawing::view::Frame3)>)>,
+    pub model_view: Option<String>,
 }
 
 /// A first view's scale being measured off the main thread ([`InsertViewState::fitting`]):
@@ -255,6 +259,8 @@ impl Default for InsertViewState {
             fitting: None,
             arrangements: Vec::new(),
             arrangement: None,
+            model_views: Vec::new(),
+            model_view: None,
         }
     }
 }
@@ -265,6 +271,20 @@ impl InsertViewState {
         self.reference
             .and_then(|r| self.arrangements.iter().find(|(e, _)| e.0 == r.element))
             .map_or(&[], |(_, l)| l.as_slice())
+    }
+
+    /// The picked reference's named views (none for a flat pattern).
+    pub fn reference_model_views(&self) -> &[(String, cadrs_drawing::view::Frame3)] {
+        self.reference
+            .filter(|_| !self.flat)
+            .and_then(|r| self.model_views.iter().find(|(e, _)| e.0 == r.element))
+            .map_or(&[], |(_, l)| l.as_slice())
+    }
+
+    /// The named view the view is to be seen from, if the picked reference's tab has it.
+    pub fn chosen_model_view(&self) -> Option<&(String, cadrs_drawing::view::Frame3)> {
+        let name = self.model_view.as_deref()?;
+        self.reference_model_views().iter().find(|(n, _)| n == name)
     }
 
     /// The arrangement the view is to have, if the picked assembly has it.
@@ -412,7 +432,23 @@ pub fn open_insert_view(world: &mut World) {
     let mut assemblies = Vec::new();
     let mut flats = Vec::new();
     let mut arrangements = Vec::new();
+    let mut model_views = Vec::new();
     for el in &doc.doc.elements {
+        if !el.named_views.is_empty() {
+            let list = el
+                .named_views
+                .iter()
+                .map(|v| {
+                    let f = cadrs_drawing::view::Frame3::from_camera(
+                        v.azimuth as f64,
+                        v.elevation as f64,
+                        v.roll as f64,
+                    );
+                    (v.name.clone(), f)
+                })
+                .collect();
+            model_views.push((el.id, list));
+        }
         if let ElementKind::PartStudio { .. } = &el.kind {
             let build = cadrs_core::rebuild::build(&el.part_features());
             let props = el.part_props();
@@ -490,6 +526,7 @@ pub fn open_insert_view(world: &mut World) {
         }),
         flats,
         arrangements,
+        model_views,
         ..default()
     };
     let mut ui = world.resource_mut::<DrawingUi>();
@@ -805,6 +842,24 @@ fn insert_card(p: &mut ChildSpawnerCommands, t: &Theme, st: &InsertViewState) {
                 .position(|n| *n == st.orientation)
                 .unwrap_or(0);
             b.spawn(o.selected(oi).build(t));
+            // The model's named views (saved from the view cube menu), listed when it has any.
+            let views = st.reference_model_views();
+            if !views.is_empty() {
+                let mut sel = Select::new("insert-view-model-view")
+                    .width(Val::Percent(100.0))
+                    .option(tr("drawing-model-view-none"), true);
+                for (name, _) in views {
+                    sel = sel.option(name.clone(), true);
+                }
+                let at = st
+                    .chosen_model_view()
+                    .and_then(|(c, _)| views.iter().position(|(n, _)| n == c))
+                    .map_or(0, |i| i + 1);
+                b.spawn((
+                    sel.selected(at).build(t),
+                    Tooltip::new(tr("drawing-model-view-tooltip")),
+                ));
+            }
             let list = scales(st.scale);
             let mut sc = Select::new("insert-view-scale").width(Val::Percent(100.0));
             for s in &list {
@@ -1243,6 +1298,16 @@ fn on_insert_select(ev: On<SelectChange>, q: Query<&Name>, mut state: ResMut<Ins
         "insert-view-orientation" => {
             if let Some(n) = NamedView::ALL.get(ev.index) {
                 state.orientation = *n;
+            }
+        }
+        "insert-view-model-view" => {
+            let v = ev
+                .index
+                .checked_sub(1)
+                .and_then(|i| state.reference_model_views().get(i))
+                .map(|(n, _)| n.clone());
+            if state.model_view != v {
+                state.model_view = v;
             }
         }
         "insert-view-named-position" => {
@@ -1798,6 +1863,10 @@ fn update_ghost(
                 );
                 v.id = ghost_id;
                 v.arrangement = insert.chosen_arrangement();
+                if let Some((name, frame)) = insert.chosen_model_view() {
+                    v.frame = *frame;
+                    v.name = name.clone();
+                }
                 // Configurations: the studio built in the configuration picked (its copy, not
                 // in the document until the view is placed; kept while the document is as it
                 // was).
@@ -2348,6 +2417,30 @@ pub fn inserted_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_named_view_counts_only_for_its_own_tab_and_not_for_flat_patterns() {
+        let (a, b) = (ElementId::new(), ElementId::new());
+        let side = cadrs_drawing::view::Frame3::from_camera(90.0, 0.0, 0.0);
+        let mut st = InsertViewState {
+            reference: Some(ObjectRef {
+                element: a.0,
+                part: None,
+            }),
+            model_views: vec![(a, vec![("Side".to_string(), side)])],
+            model_view: Some("Side".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(st.chosen_model_view().map(|(_, f)| *f), Some(side));
+        st.flat = true;
+        assert!(st.chosen_model_view().is_none());
+        st.flat = false;
+        st.reference = Some(ObjectRef {
+            element: b.0,
+            part: None,
+        });
+        assert!(st.chosen_model_view().is_none());
+    }
 
     #[test]
     fn flat_views_keep_tangent_edges_hidden_whatever_the_style() {

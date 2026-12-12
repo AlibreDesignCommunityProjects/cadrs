@@ -73,7 +73,9 @@ metal parts' flat patterns instead of the parts (**Parts** goes back). Click the
 top of the card to show or hide the browser.
 
 The orientations are **Front**, **Top**, **Right**, **Back**, **Bottom**, **Left** and
-**Isometric**. On an empty sheet the scale starts at the largest common scale at which the part's
+**Isometric**. When the Part Studio or assembly has **Named views** (saved from the view cube
+menu), a list under the orientation picks one of them instead (**No named view** keeps the
+orientation); the view takes the named view's direction and roll and its name. On an empty sheet the scale starts at the largest common scale at which the part's
 views fit the sheet; once the sheet has views, at the sheet's scale. A view placed at the
 sheet's scale follows it: change the sheet's **Scale** and its views change with it. A view
 given a scale of its own keeps it; choose **Sheet scale** at the top of its **Properties**

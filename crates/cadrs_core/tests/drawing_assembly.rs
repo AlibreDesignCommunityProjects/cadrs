@@ -929,8 +929,8 @@ fn assembly_views_show_exploded_views_and_named_positions() {
 }
 
 /// #267: an assembly view of an exploded view draws each moved instance's trail line, from the
-/// middle of its parts as assembled to where they are exploded, chain-dashed; hiding them, or a
-/// view as assembled, draws none.
+/// middle of its parts as assembled to where they are exploded, chain-dashed and hidden where
+/// parts are in front of it; hiding them, or a view as assembled, draws none.
 #[test]
 fn exploded_assembly_views_draw_trail_lines() {
     use cadrs_core::assembly::explode::{
@@ -944,7 +944,7 @@ fn exploded_assembly_views_draw_trail_lines() {
     view.steps.push(ExplodeStep {
         instances: vec![ua::CENTRE_BLOCK],
         motion: ExplodeMotion::Translate {
-            direction: [0.0, 0.0, 1.0],
+            direction: [0.0, 0.0, -1.0],
             distance: 100.0,
         },
     });
@@ -972,24 +972,29 @@ fn exploded_assembly_views_draw_trail_lines() {
     );
     v.arrangement = Some(Arrangement::Exploded(exploded.0));
     let g = da::project(&state, &v).expect("it projects");
-    assert_eq!(g.trails.len(), 1, "{:?}", g.trails);
-    let t = &g.trails[0];
-    let (a, b) = (t[0], t[t.len() - 1]);
-    // Straight up 100 mm (Front: model z is the view's y).
-    assert!(
-        (a[0] - b[0]).abs() < 1e-6 && (b[1] - a[1] - 100.0).abs() < 1e-6,
-        "{a:?} {b:?}"
-    );
-    // It ends in the middle of the exploded block's outline.
-    let (lo, hi) = g.bounds.unwrap();
-    assert!(b[0] > lo[0] && b[0] < hi[0] && b[1] > lo[1] && b[1] < hi[1]);
+    assert!(!g.trails.is_empty(), "{:?}", g.trails);
+    // Straight down (Front: model z is the view's y), hidden inside the block at both ends and
+    // where the lower yoke is in front: visible over less than its 100 mm. (Up, the upper yoke
+    // hides all of it.)
+    let x = g.trails[0][0][0];
+    let (mut y0, mut y1, mut len) = (f64::MAX, f64::MIN, 0.0);
+    for t in &g.trails {
+        for w in t.windows(2) {
+            assert!((w[0][0] - x).abs() < 1e-6 && (w[1][0] - x).abs() < 1e-6);
+            len += w[0][1] - w[1][1];
+            y0 = y0.min(w[1][1]);
+            y1 = y1.max(w[0][1]);
+        }
+    }
+    assert!(len > 1.0 && len < 99.0, "{len} {:?}", g.trails);
     let lines = trail_lines(&v, &g.trails);
-    assert_eq!(lines.len(), 1);
+    assert_eq!(lines.len(), g.trails.len());
     assert_eq!(lines[0].kind, LineKind::Trail);
     assert!(LineKind::Trail.pattern().is_some_and(|p| p.len() == 4));
     // On the sheet at 1:2.
-    let p = &lines[0].points;
-    assert!(((p[p.len() - 1][1] - p[0][1]) - 50.0).abs() < 1e-6);
+    let span = |l: &cadrs_drawing::view::ViewLine| l.points[0][1] - l.points[l.points.len() - 1][1];
+    let sheet: f64 = lines.iter().map(span).sum();
+    assert!((sheet - len / 2.0).abs() < 1e-6, "{sheet} {len} {y0} {y1}");
     let hidden = View {
         trails: false,
         ..v.clone()

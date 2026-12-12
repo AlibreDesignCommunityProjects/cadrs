@@ -434,9 +434,8 @@ number is padded to (0 for none). Leave a prefix or suffix empty for none, so `1
 number goes on from: raise it to start at a number of your own, but it can't be lowered. The
 scheme is yours, on your computer: the people you share a document with number from their own.
 
-Copying a document (**Copy…** on the documents page) or duplicating a Part Studio or Assembly
-tab (**Duplicate** on the tab's menu) whose parts or assemblies have part numbers asks what to do
-with them: **Generate new part numbers** gives each copy the next number, as **Generate next part
+Copying documents or a folder on the documents page, or duplicating or pasting a Part Studio or
+Assembly tab, whose parts or assemblies have part numbers asks what to do with them: **Generate new part numbers** gives each copy the next number, as **Generate next part
 number** would; **Keep them as they are** leaves the copies with the originals' numbers, and
 warns that duplicates will be created. Numbers kept per configuration are not changed.
 

@@ -247,6 +247,8 @@ enum LandingDialog {
     PurgeFolder(FolderId),
     /// Delete permanently… of several items in the Trash (`organize`).
     PurgeItems,
+    /// Copy of several items whose documents have part numbers (`organize`).
+    CopyItems,
     /// Empty trash… (`organize`).
     EmptyTrash,
 }
@@ -2355,6 +2357,7 @@ fn confirm_dialog(world: &mut World) {
         | LandingDialog::CopyFolder(_)
         | LandingDialog::PurgeFolder(_)
         | LandingDialog::PurgeItems
+        | LandingDialog::CopyItems
         | LandingDialog::EmptyTrash => organize::confirm(world, dialog),
     }
 }

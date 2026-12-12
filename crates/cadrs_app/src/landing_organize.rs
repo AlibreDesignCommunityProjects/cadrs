@@ -76,6 +76,49 @@ struct ContextFolder(FolderId);
 #[derive(Component, Clone)]
 struct PurgePicks(Vec<Pick>);
 
+/// The documents and folders a Copy of several copies (on its dialog).
+#[derive(Component, Clone)]
+struct CopyPicks(Vec<DocumentId>, Vec<FolderId>);
+
+/// How many parts and assemblies with part numbers `docs` and the live documents in `folders`
+/// (and their folders) have.
+fn numbered_in_items(world: &World, docs: &[DocumentId], folders: &[FolderId]) -> usize {
+    let lib = &world.resource::<DocLibrary>().lib;
+    let store = &world.resource::<DocumentStore>().0;
+    let mut ids: Vec<DocumentId> = docs.to_vec();
+    for f in folders {
+        for sub in lib.folder_tree(*f) {
+            ids.extend(lib.in_folder(sub).iter().map(|e| e.id));
+        }
+    }
+    ids.iter()
+        .filter_map(|id| store.load(*id).ok())
+        .map(|f| crate::copy_part_numbers::numbered_in(&f.document).len())
+        .sum()
+}
+
+/// Copy of several items: at once, or after asking about their part numbers.
+fn copy_items_asking(world: &mut World, docs: Vec<DocumentId>, folders: Vec<FolderId>) {
+    let numbered = numbered_in_items(world, &docs, &folders);
+    if numbered == 0 {
+        copy_items(world, &docs, &folders, None, false);
+        return;
+    }
+    let theme = world.resource::<Theme>().clone();
+    let (t, tb, tf) = (theme.clone(), theme.clone(), theme.clone());
+    world.spawn((
+        Dialog::new("copy-items-dialog")
+            .title(tr("common-copy"))
+            .width(420.0)
+            .body(move |b| crate::copy_part_numbers::spawn_choice(b, &tb, numbered))
+            .footer(move |f| dialog_buttons(f, &tf, "copy-items-dialog", "common-copy"))
+            .build(&t),
+        LandingDialog::CopyItems,
+        CopyPicks(docs, folders),
+        DespawnOnExit(AppState::Landing),
+    ));
+}
+
 pub fn plugin(app: &mut App) {
     app.init_resource::<LandingDrag>()
         .init_resource::<details::ListOrder>()
@@ -312,12 +355,14 @@ fn restore_items(world: &mut World, items: &[Pick]) {
 
 /// Copies of `docs` (each "Copy of <name>", in `into`, or where it is with `None`) and of
 /// `folders` (each with its folders and live documents, the top one named `top_name` when
-/// given, else "Copy of <name>", beside the original) made on disk, added in one undo step.
+/// given, else "Copy of <name>", beside the original) made on disk, added in one undo step;
+/// their parts and assemblies get new part numbers when `renumber`.
 fn copy_items(
     world: &mut World,
     docs: &[DocumentId],
     folders: &[FolderId],
     top_name: Option<String>,
+    renumber: bool,
 ) {
     let lib = world.resource::<DocLibrary>().lib.clone();
     let store = world.resource::<DocumentStore>().0.clone();
@@ -372,6 +417,11 @@ fn copy_items(
     }
     if new_folders.is_empty() && new_docs.is_empty() {
         return;
+    }
+    if renumber {
+        for e in &new_docs {
+            crate::copy_part_numbers::renumber_stored(world, &store, e.id);
+        }
     }
     let text = match (new_folders.first(), new_docs.as_slice()) {
         (Some(f), _) => tr_with("shell-landing-copied-to", &[("name", f.name.as_str())]),
@@ -447,7 +497,7 @@ fn on_multi_action(
     match ev.item.as_str() {
         "multi-copy" => {
             let (docs, folders) = split(&items);
-            commands.queue(move |world: &mut World| copy_items(world, &docs, &folders, None));
+            commands.queue(move |world: &mut World| copy_items_asking(world, docs, folders));
         }
         "multi-trash" => commands.queue(move |world: &mut World| trash_items(world, &items)),
         "multi-restore" => commands.queue(move |world: &mut World| restore_items(world, &items)),
@@ -537,7 +587,12 @@ fn on_folder_action(
             commands.queue(move |world: &mut World| details::open_pick(world, items[0]))
         }
         "folder-rename" => open_rename_folder_dialog(&mut commands, &theme, &folder),
-        "folder-copy" => open_copy_folder_dialog(&mut commands, &theme, &folder),
+        "folder-copy" => commands.queue(move |world: &mut World| {
+            let numbered = numbered_in_items(world, &[], &[folder.id]);
+            let theme = world.resource::<Theme>().clone();
+            open_copy_folder_dialog(&mut world.commands(), &theme, &folder, numbered);
+            world.flush();
+        }),
         "folder-properties" => commands.queue(move |world: &mut World| {
             details::open_details(world, Pick::Folder(id), details::DetailsTab::Info)
         }),
@@ -579,8 +634,14 @@ fn open_rename_folder_dialog(commands: &mut Commands, theme: &Theme, folder: &Fo
     ));
 }
 
-/// Copy…: the copy's name, prefilled "Copy of <name>" and selected.
-fn open_copy_folder_dialog(commands: &mut Commands, theme: &Theme, folder: &FolderEntry) {
+/// Copy…: the copy's name, prefilled "Copy of <name>" and selected, and what to do with its
+/// documents' `numbered` part numbers.
+fn open_copy_folder_dialog(
+    commands: &mut Commands,
+    theme: &Theme,
+    folder: &FolderEntry,
+    numbered: usize,
+) {
     let (t, tb, tf) = (theme.clone(), theme.clone(), theme.clone());
     let name = format!("Copy of {}", folder.name);
     commands.spawn((
@@ -605,6 +666,9 @@ fn open_copy_folder_dialog(commands: &mut Commands, theme: &Theme, folder: &Fold
                     ),
                     Translated("shell-organize-copy-folder-note"),
                 ));
+                if numbered > 0 {
+                    crate::copy_part_numbers::spawn_choice(b, &tb, numbered);
+                }
             })
             .footer(move |f| dialog_buttons(f, &tf, "copy-folder-dialog", "common-copy"))
             .build(&t),
@@ -774,8 +838,18 @@ pub fn confirm(world: &mut World, dialog: LandingDialog) {
             if name.trim().is_empty() {
                 return;
             }
+            let renumber = crate::copy_part_numbers::renumber_chosen(world);
             close_dialogs(world);
-            copy_items(world, &[], &[id], Some(name.trim().to_string()));
+            copy_items(world, &[], &[id], Some(name.trim().to_string()), renumber);
+        }
+        LandingDialog::CopyItems => {
+            let mut q = world.query::<&CopyPicks>();
+            let Some(CopyPicks(docs, folders)) = q.iter(world).next().cloned() else {
+                return;
+            };
+            let renumber = crate::copy_part_numbers::renumber_chosen(world);
+            close_dialogs(world);
+            copy_items(world, &docs, &folders, None, renumber);
         }
         LandingDialog::PurgeFolder(id) => {
             close_dialogs(world);
@@ -1016,5 +1090,98 @@ fn place_ghost(
 fn settle_drag(mut drag: ResMut<LandingDrag>) {
     if drag.items.is_empty() && drag.moved {
         drag.moved = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadrs_core::library::{CreateFolder, DocumentMeta};
+    use cadrs_core::properties::{PropertyKey, PropertyOwner, text};
+    use cadrs_core::{Document, FeatureId, PartId, PartProps};
+
+    /// A folder with one document whose part is numbered PRT-000001, in a store at `dir`.
+    fn world(dir: &std::path::Path) -> (World, FolderId, PartId) {
+        let store = cadrs_core::Store::new(dir);
+        let mut world = World::new();
+        world.insert_resource(DocumentStore(store.clone()));
+        world.insert_resource(AppClock::fixed(1_790_000_000));
+        world.insert_resource(UserProfile {
+            id: "user".into(),
+            display_name: "User".into(),
+        });
+        world.init_resource::<crate::part_numbering::PartNumbering>();
+        world.init_resource::<Theme>();
+        world.insert_resource(DocLibrary {
+            lib: store.list().0,
+            history: Default::default(),
+        });
+        let folder = FolderId::new();
+        world.resource_mut::<DocLibrary>().execute(
+            &store,
+            &CreateFolder {
+                id: folder,
+                name: "Jig".into(),
+                user: "user".into(),
+                now: 1,
+                parent: None,
+            },
+        );
+        let mut doc = Document::with_part_studio("Plate");
+        let part = PartId::new(FeatureId::new(), 0);
+        let mut p = PartProps::new(part);
+        p.properties.part_number = Some("PRT-000001".into());
+        doc.elements[0].part_props_mut().unwrap().push(p);
+        let mut meta = DocumentMeta::new("user", 1);
+        meta.folder = Some(folder);
+        let entry = store.create(&doc, &meta).unwrap();
+        world
+            .resource_mut::<DocLibrary>()
+            .execute(&store, &cadrs_core::library::AddEntry { entry });
+        (world, folder, part)
+    }
+
+    /// The part numbers of the documents named "Plate" in the store, original first.
+    fn numbers(world: &World, part: PartId) -> Vec<String> {
+        let store = &world.resource::<DocumentStore>().0;
+        let mut entries: Vec<DocumentEntry> = store.list().0.entries;
+        entries.sort_by_key(|e| e.meta.created);
+        entries
+            .iter()
+            .filter_map(|e| store.load(e.id).ok())
+            .map(|f| {
+                let element = f.document.elements[0].id;
+                text(
+                    &f.document,
+                    PropertyOwner::Part { element, part },
+                    PropertyKey::PartNumber,
+                    None,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn copying_a_folder_can_renumber_its_documents_parts() {
+        let dir = std::env::temp_dir().join(format!("cadrs-copy-renumber-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut w, folder, part) = world(&dir);
+        assert_eq!(numbered_in_items(&w, &[], &[folder]), 1);
+        copy_items(&mut w, &[], &[folder], None, true);
+        let n = numbers(&w, part);
+        assert_eq!(n.len(), 2);
+        assert_eq!(n[0], "PRT-000001");
+        assert!(!n[1].is_empty() && n[1] != "PRT-000001", "{n:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copying_a_folder_can_keep_the_numbers() {
+        let dir = std::env::temp_dir().join(format!("cadrs-copy-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut w, folder, part) = world(&dir);
+        copy_items(&mut w, &[], &[folder], None, false);
+        assert_eq!(numbers(&w, part), vec!["PRT-000001", "PRT-000001"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

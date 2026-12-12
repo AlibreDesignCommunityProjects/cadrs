@@ -1,5 +1,5 @@
-//! A copy's part numbers: copying a document (the documents page's **Copy…**) or duplicating a
-//! Part Studio or Assembly tab whose parts or assemblies have part numbers asks whether to
+//! A copy's part numbers: copying documents or a folder on the documents page, or duplicating or
+//! pasting a Part Studio or Assembly tab, whose parts or assemblies have part numbers asks whether to
 //! give the copies new numbers (**Generate next part number**, [`crate::part_numbering`]) or
 //! keep them, with a warning that the numbers will then be duplicated.
 //!
@@ -8,7 +8,8 @@
 //!
 //! UI names: radio group `copy-part-numbers` (options `copy-part-numbers-new`,
 //! `copy-part-numbers-keep`), its warning `copy-part-numbers-warning`; the Duplicate tab dialog
-//! `duplicate-tab-dialog` with buttons `duplicate-tab-ok`, `duplicate-tab-cancel`; the overwrite
+//! `duplicate-tab-dialog` and the tab Paste's `paste-tab-dialog`, with buttons `<dialog>-ok`,
+//! `<dialog>-cancel`; the overwrite
 //! question `overwrite-part-number-dialog` with `overwrite-part-number-ok`,
 //! `overwrite-part-number-cancel`.
 
@@ -200,33 +201,67 @@ fn overwrite(world: &mut World) {
     (d.0)(world);
 }
 
-#[derive(Component, Clone, Copy)]
-struct DuplicateTabDialog(ElementId);
+/// The dialog asking about a tab copy's part numbers; the closure adds the copy, with new
+/// numbers when given true.
+#[derive(Component, Clone)]
+struct CopyTabsDialog(std::sync::Arc<dyn Fn(&mut World, bool) + Send + Sync>);
 
 /// The tab menu's **Duplicate**: at once when the tab has no part numbers, else after asking.
 pub fn duplicate_tab(world: &mut World, source: ElementId) {
-    // A read-only document refuses the duplicate itself, without asking first.
+    let id = ElementId::new();
+    add_tabs(
+        world,
+        "duplicate-tab",
+        tr("shell-doc-duplicate-tab"),
+        tr("shell-doc-duplicate"),
+        DuplicateElement { source, id },
+        vec![id],
+        id,
+    );
+}
+
+/// Runs `cmd`, which adds the tabs `tabs`, and opens `open`: at once when the new tabs have no
+/// part numbers, else after asking (dialog `<name>-dialog`, buttons `<name>-ok`, `<name>-cancel`)
+/// whether to give them new ones, done in the same undo step.
+pub fn add_tabs<C: cadrs_core::Command + Clone + Send + Sync + 'static>(
+    world: &mut World,
+    name: &'static str,
+    title: String,
+    ok: String,
+    cmd: C,
+    tabs: Vec<ElementId>,
+    open: ElementId,
+) {
+    // A read-only document refuses the command itself, without asking first.
     let count = world
         .get_resource::<ActiveDocument>()
         .filter(|d| d.read_only.is_none())
-        .map(|d| numbered_owners(&d.doc, &[source]).len())
+        .map(|d| {
+            let mut probe = d.doc.clone();
+            match cadrs_core::Command::apply(&cmd, &mut probe) {
+                Ok(()) => numbered_owners(&probe, &tabs).len(),
+                Err(_) => 0,
+            }
+        })
         .unwrap_or(0);
+    let run =
+        move |w: &mut World, renumber: bool| run_adding(w, cmd.clone(), &tabs, open, renumber);
     if count == 0 {
-        duplicate(world, source, false);
+        run(world, false);
         return;
     }
     let theme = world.resource::<Theme>().clone();
     let (tb, tf) = (theme.clone(), theme.clone());
     world.spawn((
-        Dialog::new("duplicate-tab-dialog")
-            .title(tr("shell-doc-duplicate-tab"))
+        Dialog::new(format!("{name}-dialog"))
+            .title(title)
             .width(420.0)
             .body(move |b| spawn_choice(b, &tb, count))
             .footer(move |f| {
                 let t = &tf;
                 f.spawn((
-                    Button::new("duplicate-tab-ok")
-                        .label(tr("shell-doc-duplicate"))
+                    Button::new(format!("{name}-ok"))
+                        .label(ok)
                         .primary()
                         .build(t),
                     observe(|_: On<Activate>, mut commands: Commands| {
@@ -234,12 +269,12 @@ pub fn duplicate_tab(world: &mut World, source: ElementId) {
                     }),
                 ));
                 f.spawn((
-                    Button::new("duplicate-tab-cancel")
+                    Button::new(format!("{name}-cancel"))
                         .label(tr("common-cancel"))
                         .build(t),
                     observe(
                         |_: On<Activate>,
-                         q: Query<Entity, With<DuplicateTabDialog>>,
+                         q: Query<Entity, With<CopyTabsDialog>>,
                          mut commands: Commands| {
                             for e in &q {
                                 commands.trigger(DialogClose { entity: e });
@@ -249,24 +284,29 @@ pub fn duplicate_tab(world: &mut World, source: ElementId) {
                 ));
             })
             .build(&theme),
-        DuplicateTabDialog(source),
+        CopyTabsDialog(std::sync::Arc::new(run)),
         DespawnOnExit(AppState::Document),
     ));
 }
 
 fn confirm(world: &mut World) {
-    let mut q = world.query::<(Entity, &DuplicateTabDialog)>();
-    let Some((dialog, d)) = q.iter(world).next().map(|(e, d)| (e, *d)) else {
+    let mut q = world.query::<(Entity, &CopyTabsDialog)>();
+    let Some((dialog, d)) = q.iter(world).next().map(|(e, d)| (e, d.clone())) else {
         return;
     };
     let renumber = renumber_chosen(world);
     world.trigger(DialogClose { entity: dialog });
-    duplicate(world, d.0, renumber);
+    (d.0)(world, renumber);
 }
 
-/// Duplicates `source` beside it, its copy's part numbers new ones when `renumber`; one undo step.
-fn duplicate(world: &mut World, source: ElementId, renumber: bool) {
-    let id = ElementId::new();
+/// Runs `cmd` (adding `tabs`), their part numbers new ones when `renumber`; one undo step.
+fn run_adding<C: cadrs_core::Command + Send + Sync + 'static>(
+    world: &mut World,
+    cmd: C,
+    tabs: &[ElementId],
+    open: ElementId,
+    renumber: bool,
+) {
     let scheme = world
         .get_resource::<crate::part_numbering::PartNumbering>()
         .map(|n| n.0.clone())
@@ -274,37 +314,38 @@ fn duplicate(world: &mut World, source: ElementId, renumber: bool) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let dup = DuplicateElement { source, id };
-    if !renumber {
-        if doc.execute(&dup).is_ok() {
-            doc.set_active(id);
+    let (result, next) = if renumber {
+        // The numbers are planned on the document with the copy in it.
+        let mut probe = doc.doc.clone();
+        match cadrs_core::Command::apply(&cmd, &mut probe) {
+            Ok(()) => {
+                let renumber = RenumberParts {
+                    owners: numbered_owners(&probe, tabs),
+                    scheme,
+                };
+                let next = renumber.next(&probe);
+                let batch = Batch {
+                    label: cadrs_core::Command::label(&cmd),
+                    scope: Scope::Whole,
+                    commands: vec![Box::new(cmd), Box::new(renumber)],
+                };
+                (doc.execute(&batch), Some(next))
+            }
+            Err(e) => (Err(e), None),
         }
-        return;
-    }
-    let owners: Vec<PropertyOwner> = numbered_owners(&doc.doc, &[source])
-        .into_iter()
-        .map(|o| match o {
-            PropertyOwner::Part { part, .. } => PropertyOwner::Part { element: id, part },
-            PropertyOwner::Assembly { .. } => PropertyOwner::Assembly { element: id },
-            PropertyOwner::Item { item, .. } => PropertyOwner::Item { element: id, item },
-        })
-        .collect();
-    let renumber = RenumberParts { owners, scheme };
-    // The numbers are planned on the document with the copy in it.
-    let mut probe = doc.doc.clone();
-    let next = cadrs_core::Command::apply(&dup, &mut probe)
-        .ok()
-        .map(|_| renumber.next(&probe));
-    let batch = Batch {
-        label: "Duplicate tab".into(),
-        scope: Scope::Whole,
-        commands: vec![Box::new(dup), Box::new(renumber)],
+    } else {
+        (doc.execute(&cmd), None)
     };
-    if doc.execute(&batch).is_ok() {
-        doc.set_active(id);
-        if let Some(next) = next {
-            crate::part_numbering::given_up_to(world, next);
+    match result {
+        Ok(()) => {
+            doc.set_active(open);
+            if let Some(next) = next {
+                crate::part_numbering::given_up_to(world, next);
+            }
         }
+        // A read-only document says so itself.
+        Err(_) if doc.read_only.is_some() => {}
+        Err(e) => crate::linked::error_toast(world, e.to_string()),
     }
 }
 
@@ -352,7 +393,14 @@ mod tests {
     #[test]
     fn duplicating_a_tab_can_give_its_parts_new_numbers() {
         let (mut world, ps, part) = world_with_numbered_part();
-        duplicate(&mut world, ps, true);
+        let id = ElementId::new();
+        run_adding(
+            &mut world,
+            DuplicateElement { source: ps, id },
+            &[id],
+            id,
+            true,
+        );
         let n = copy_number(&world, ps, part);
         assert!(!n.is_empty() && n != "PRT-000001", "{n}");
         let original = PropertyOwner::Part { element: ps, part };
@@ -373,7 +421,14 @@ mod tests {
     #[test]
     fn duplicating_a_tab_can_keep_its_numbers() {
         let (mut world, ps, part) = world_with_numbered_part();
-        duplicate(&mut world, ps, false);
+        let id = ElementId::new();
+        run_adding(
+            &mut world,
+            DuplicateElement { source: ps, id },
+            &[id],
+            id,
+            false,
+        );
         assert_eq!(copy_number(&world, ps, part), "PRT-000001");
     }
 }

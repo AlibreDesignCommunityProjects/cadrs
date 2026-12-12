@@ -18,7 +18,7 @@ use cadrs_core::command::{Batch, Scope};
 use cadrs_core::commands::DuplicateElement;
 use cadrs_core::properties::{PropertyOwner, RenumberParts, numbered_owners};
 use cadrs_core::{Document, DocumentId, ElementId};
-use cadrs_ui::i18n::{Translated, tr, tr_with};
+use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{Button, RadioChange, RadioGroup, RadioGroupState};
 

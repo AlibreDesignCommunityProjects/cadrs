@@ -117,10 +117,11 @@ pub fn open(world: &mut World) {
     else {
         return;
     };
-    close_others(world);
+    // (Read before the other dialogs close: closing the mate dialog clears the selection.)
     let seed = super::selected_instances(world.resource::<Selection>())
         .into_iter()
         .find(|i| model.instance(*i).is_some_and(|x| !x.source.is_composite()));
+    close_others(world);
     let seed_mate = seed.and_then(|s| mate_of(&model, s));
     let field = if seed.is_some() {
         Field::Targets

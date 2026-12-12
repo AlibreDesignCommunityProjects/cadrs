@@ -142,11 +142,12 @@ pub fn open(world: &mut World, t: PatternType) {
     else {
         return;
     };
-    close_others(world);
+    // (Read before the other dialogs close: closing the mate dialog clears the selection.)
     let seeds: Vec<InstanceId> = super::selected_instances(world.resource::<Selection>())
         .into_iter()
         .filter(|i| is_seed(&model, *i))
         .collect();
+    close_others(world);
     world.resource_mut::<Selection>().0.clear();
     let (count, distance) = match t {
         PatternType::Linear => (2, 25.0),
@@ -811,10 +812,25 @@ mod tests {
         active.active = Some(fl::ASSEMBLY);
         let mut w = World::new();
         w.insert_resource(active);
-        w.insert_resource(super::super::AssemblyParts::default());
+        // The flange's and the screw's studios built at once (the app builds them in the
+        // background).
+        let mut parts = super::super::AssemblyParts::default();
+        for e in [fl::FLANGE_STUDIO, fl::SCREW_STUDIO] {
+            let f = w
+                .resource::<ActiveDocument>()
+                .doc
+                .element(e)
+                .unwrap()
+                .assembly_features()
+                .to_vec();
+            let b = cadrs_core::rebuild::build(&f);
+            parts.builds.insert(e, (f, b));
+        }
+        w.insert_resource(parts);
         w.insert_resource(Selection::default());
         w.insert_resource(PartCache::default());
         w.insert_resource(crate::WorkspaceUnits::default());
+        w.insert_resource(super::super::mate_display::MateSelection::default());
         w
     }
 

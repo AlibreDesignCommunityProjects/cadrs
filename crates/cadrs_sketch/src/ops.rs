@@ -1312,20 +1312,20 @@ impl SketchOp {
                 for (shape, link) in items {
                     match use_construction(s, shape, *link) {
                         Some(crate::SketchEntity::Curve(c)) => {
-                            s.references.curves.insert(c, ());
+                            s.references.curves.insert(c);
                             for p in s.curve_points(c) {
-                                s.references.points.insert(p, ());
+                                s.references.points.insert(p);
                             }
                         }
                         Some(crate::SketchEntity::Point(p)) => {
-                            s.references.points.insert(p, ());
+                            s.references.points.insert(p);
                         }
                         _ => {}
                     }
                 }
                 for at in shown {
                     if let Some(p) = s.point_at(*at, crate::MERGE_EPS) {
-                        s.references.points.remove(p);
+                        s.references.points.remove(&p);
                     }
                 }
                 Ok(())

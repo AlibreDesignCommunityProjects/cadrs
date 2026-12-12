@@ -882,7 +882,7 @@ pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
                 add(Host::Curve(k), GlyphIcon::Use, true, id)
             }
             ConstraintOf::Pierce(PointRef::Point(p), l)
-                if l.is_point() && s.references.points.contains_key(p) => {}
+                if l.is_point() && s.references.points.contains(&p) => {}
             // A used part vertex (or point of another sketch) is a projected point: the Use
             // link.
             ConstraintOf::Pierce(p, l) if l.is_point() => {

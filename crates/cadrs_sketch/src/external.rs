@@ -950,6 +950,9 @@ mod tests {
         .apply(&mut s)
         .unwrap();
         assert!(s.is_reference_curve(circle) && s.points.contains_key(p));
+        // The kernel process gets sketches as MessagePack: the references come through.
+        let back: Sketch = rmp_serde::from_slice(&rmp_serde::to_vec_named(&s).unwrap()).unwrap();
+        assert_eq!(back.references, s.references);
         // Use shows it as regular geometry.
         let link = s.curve_link(circle).unwrap();
         SketchOp::Use {

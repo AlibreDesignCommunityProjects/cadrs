@@ -1258,10 +1258,12 @@ pub struct Sketch {
 /// See [`Sketch::references`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct References {
-    #[serde(default, skip_serializing_if = "slotmap::SecondaryMap::is_empty")]
-    pub curves: slotmap::SecondaryMap<CurveId, ()>,
-    #[serde(default, skip_serializing_if = "slotmap::SecondaryMap::is_empty")]
-    pub points: slotmap::SecondaryMap<PointId, ()>,
+    // Not a `SecondaryMap<_, ()>`: MessagePack (the kernel process's) reads its `Some(())` back
+    // as `None`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub curves: std::collections::BTreeSet<CurveId>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub points: std::collections::BTreeSet<PointId>,
 }
 
 impl References {
@@ -1378,18 +1380,7 @@ impl PartialEq for Sketch {
                 .carriers
                 .iter()
                 .all(|(k, v)| other.carriers.get(k) == Some(v))
-            && self.references.curves.len() == other.references.curves.len()
-            && self
-                .references
-                .curves
-                .keys()
-                .all(|k| other.references.curves.contains_key(k))
-            && self.references.points.len() == other.references.points.len()
-            && self
-                .references
-                .points
-                .keys()
-                .all(|k| other.references.points.contains_key(k))
+            && self.references == other.references
     }
 }
 
@@ -1514,7 +1505,7 @@ impl Sketch {
 
     /// True for a curve that is only a reference ([`Sketch::references`]).
     pub fn is_reference_curve(&self, c: CurveId) -> bool {
-        self.references.curves.contains_key(c) && self.curves.contains_key(c)
+        self.references.curves.contains(&c) && self.curves.contains_key(c)
     }
 
     /// The points that are only references ([`Sketch::references`]): those that no curve but
@@ -1526,11 +1517,12 @@ impl Sketch {
         let mut out: std::collections::HashSet<PointId> = self
             .references
             .points
-            .keys()
+            .iter()
+            .copied()
             .filter(|p| self.points.contains_key(*p))
             .collect();
         for (k, c) in &self.curves {
-            if !self.references.curves.contains_key(k) {
+            if !self.references.curves.contains(&k) {
                 for p in self.kind_points(k, &c.kind) {
                     out.remove(&p);
                 }
@@ -1548,7 +1540,8 @@ impl Sketch {
         let refs: Vec<CurveId> = self
             .references
             .curves
-            .keys()
+            .iter()
+            .copied()
             .filter(|k| self.curves.contains_key(*k))
             .collect();
         for k in refs {
@@ -1571,7 +1564,8 @@ impl Sketch {
         let refs: Vec<PointId> = self
             .references
             .points
-            .keys()
+            .iter()
+            .copied()
             .filter(|p| self.points.contains_key(*p) && !self.point_in_use(*p))
             .collect();
         for p in refs {
@@ -1586,22 +1580,22 @@ impl Sketch {
             }
         }
         let (curves, points) = (&self.curves, &self.points);
-        self.references.curves.retain(|k, _| curves.contains_key(k));
-        self.references.points.retain(|k, _| points.contains_key(k));
+        self.references.curves.retain(|k| curves.contains_key(*k));
+        self.references.points.retain(|k| points.contains_key(*k));
     }
 
     /// Shows a reference ([`Sketch::references`]): the curve or point `link` holds.
     pub(crate) fn show_reference(&mut self, link: Link) -> bool {
         if let Some(c) = self.linked_curve(link)
-            && self.references.curves.remove(c).is_some()
+            && self.references.curves.remove(&c)
         {
             for p in self.curve_points(c) {
-                self.references.points.remove(p);
+                self.references.points.remove(&p);
             }
             return true;
         }
         self.linked_point(link)
-            .is_some_and(|p| self.references.points.remove(p).is_some())
+            .is_some_and(|p| self.references.points.remove(&p))
     }
 
     /// True if a curve uses the point.

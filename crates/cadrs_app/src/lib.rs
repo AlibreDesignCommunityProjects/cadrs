@@ -164,6 +164,7 @@ pub mod sketch_pattern;
 pub mod sketch_pattern_labels;
 pub mod sketch_text;
 pub mod sketch_tools;
+pub mod sketch_typed;
 pub mod social_area;
 pub mod spacemouse;
 pub mod suppress_variable;

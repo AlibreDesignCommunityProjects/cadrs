@@ -177,7 +177,7 @@ pub use path_field::{
 pub use progress::{Progress, ProgressBar};
 pub use quick_dim::{
     QuickDim, QuickDimBox, QuickDimCancel, QuickDimCommit, QuickDimField,
-    start_typing as quick_dim_start_typing,
+    set_rest_value as quick_dim_set_rest_value, start_typing as quick_dim_start_typing,
 };
 pub use radio::{RadioChange, RadioGroup, RadioGroupState, RadioOption};
 pub use responsive::HideBelow;

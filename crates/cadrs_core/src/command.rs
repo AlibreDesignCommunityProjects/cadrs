@@ -167,10 +167,18 @@ impl Snapshot {
         }
     }
 
-    /// The element whose contents this snapshot holds.
+    /// The element whose contents this snapshot holds: steps joined within one element
+    /// ([`History::join_last`], a shape and the sizes typed for it) still hold just that one.
     fn element_id(&self) -> Option<ElementId> {
         match self {
             Snapshot::Element { element, .. } => Some(element.id),
+            Snapshot::Several(parts) => {
+                let first = parts.first()?.element_id()?;
+                parts
+                    .iter()
+                    .all(|p| p.element_id() == Some(first))
+                    .then_some(first)
+            }
             _ => None,
         }
     }
@@ -668,5 +676,31 @@ mod scope_tests {
         h.redo(&mut doc);
         assert_eq!(doc.name, "B");
         assert_eq!(doc.elements[0].features().len(), 1);
+    }
+
+    /// Steps joined within one element (a shape and the sizes typed for it) are still that
+    /// element's: accepting its sketch squashes them with the rest.
+    #[test]
+    fn joined_element_steps_squash() {
+        let mut doc = Document::new("Doc");
+        let mut h = History::default();
+        let ps = doc.elements[0].id;
+        let add = |f: FeatureId| AddSketch {
+            element: ps,
+            feature: f,
+            plane: None,
+        };
+        h.execute(&mut doc, &add(FeatureId::new())).unwrap();
+        let onto = h.last_step().unwrap();
+        h.execute(&mut doc, &add(FeatureId::new())).unwrap();
+        assert!(h.join_last(onto));
+        h.execute(&mut doc, &add(FeatureId::new())).unwrap();
+        let (idx, pushed) = h.squash_element_since(0, ps, "Insert Sketch 1");
+        assert_eq!((idx, pushed), (vec![0, 1], true));
+        assert_eq!(h.undo_len(), 1);
+        h.undo(&mut doc);
+        assert!(doc.elements[0].features().is_empty());
+        h.redo(&mut doc);
+        assert_eq!(doc.elements[0].features().len(), 3);
     }
 }

@@ -10,6 +10,7 @@
 // letters, for a variable's name or a unit, and tapped once more the digits again.
 //
 // The focus is taken in the touch's own handler: iOS shows no keyboard for a focus taken later.
+// A stylus's tip counts as a finger; it fires no touch events, so its lifting is its `pointerup`.
 // Nothing here runs for a mouse: a page with a keyboard keeps its keys on the canvas.
 
 // What the input holds between keys, so Backspace always has something to delete.
@@ -92,19 +93,24 @@ export function touchKeyboard(canvas) {
     canvas.focus();
   };
 
-  addEventListener("pointerdown", (e) => { byTouch = e.pointerType === "touch"; }, true);
-  addEventListener("touchend", (e) => {
-    if (e.touches.length > 0) return;
-    const t = e.changedTouches[0];
-    const field = t && fields.find((f) =>
-      t.clientX >= f.x - NEAR && t.clientX <= f.x + f.w + NEAR &&
-      t.clientY >= f.y - NEAR && t.clientY <= f.y + f.h + NEAR);
+  addEventListener("pointerdown", (e) => { byTouch = e.pointerType !== "mouse"; }, true);
+  const lifted = (x, y) => {
+    const field = fields.find((f) =>
+      x >= f.x - NEAR && x <= f.x + f.w + NEAR && y >= f.y - NEAR && y <= f.y + f.h + NEAR);
     if (!field) return;
     letters = showing() && field.focused && field.number && !letters;
     show(field);
     asked = performance.now();
     // (A field that didn't take the tap: one under a dialog, one that is off.)
     setTimeout(() => { if (!focused()) hide(); }, PATIENCE);
+  };
+  addEventListener("touchend", (e) => {
+    const t = e.changedTouches[0];
+    if (e.touches.length === 0 && t) lifted(t.clientX, t.clientY);
+  }, true);
+  // (Only the pen's own event: `pen.js` passes the app an untrusted copy of it as a touch's.)
+  addEventListener("pointerup", (e) => {
+    if (e.isTrusted && e.pointerType === "pen") lifted(e.clientX, e.clientY);
   }, true);
 
   keys.addEventListener("input", (e) => {

@@ -432,7 +432,12 @@ impl PartStudio<'_> {
         let (name, regions) = profile_regions(&json).ok_or_else(|| {
             CommandError::Invalid("its profile sketch has no closed regions".into())
         })?;
-        Ok(LibraryProfile { name, regions })
+        Ok(LibraryProfile {
+            name,
+            regions,
+            family: String::new(),
+            size: String::new(),
+        })
     }
 
     /// Onshape's Frame: members along sketch curves and edges, with a library profile.

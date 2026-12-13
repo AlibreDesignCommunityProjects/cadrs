@@ -144,6 +144,8 @@ fn profile_text(members: &[MemberInfo], profile: &str) -> String {
             "cut-list-gusset",
             &[("size", &n(size)), ("thickness", &n(thickness))],
         ),
+        // A library section's label is its own name.
+        (None, Some(ProfileFamily::Custom)) if m.profile == m.size => m.size.clone(),
         (None, Some(ProfileFamily::Custom)) => {
             tr_with("model-frame-custom-named", &[("sketch", &m.size)])
         }

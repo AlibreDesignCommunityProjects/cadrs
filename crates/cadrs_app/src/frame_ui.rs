@@ -4,7 +4,9 @@
 //! - *Sketch curves or edges*: the members' path. Picking a sketch's row in the feature list
 //!   takes all of its curves.
 //! - **Profile**: the section's family ([`ProfileFamily`]) and **Size**; Custom takes a *Profile
-//!   sketch* (picked by one of its regions or its row), its origin on the path.
+//!   sketch* (picked by one of its regions or its row), its origin on the path, and **Save to
+//!   profile library…** keeps it there ([`crate::frame_library`]). The library's families
+//!   follow Custom in the list, each with its sizes.
 //! - **Alignment** (which point of the section's box sits on the path), *Angle* about the path,
 //!   **Mirror profile**, **Merge tangent segments**.
 //! - **Corners** Miter, Butt, Coped butt or None, with a flip (which member runs on).
@@ -357,7 +359,13 @@ pub(crate) fn layout(kind: &FeatureKind) -> Option<String> {
                 x.trim.is_empty() && x.trim_planes.is_empty(),
                 x.trim_flip,
                 x.overrides.iter().map(|o| o.gusset).collect::<Vec<_>>()
-            ) + &format!(" {} {}", x.member_overrides.len(), x.cap_inward),
+            ) + &format!(" {} {}", x.member_overrides.len(), x.cap_inward)
+                + &format!(
+                    " {:?} {} {}",
+                    x.library_size().map(|l| l.0),
+                    x.sketch.is_some(),
+                    cadrs_core::frame_library::generation()
+                ),
         ),
         k => crate::gear_ui::layout(k),
     }
@@ -647,7 +655,9 @@ pub(crate) fn body(
             items_of(Role::FramePath),
             field == AppliedField::FramePath,
         );
-        let families = opts(&ProfileFamily::ALL, family_text, |_| true);
+        let library = library_families(x);
+        let mut families = opts(&ProfileFamily::ALL, family_text, |_| true);
+        families.extend(library.iter().map(|f| (f.name.clone(), true)));
         select_row(
             b,
             t,
@@ -655,10 +665,26 @@ pub(crate) fn body(
             &tr("model-frame-profile"),
             Role::FrameFamily,
             &families,
-            index_of(&ProfileFamily::ALL, &x.family),
+            family_index(x, &library),
             None,
         );
-        if x.family == ProfileFamily::Custom {
+        if let Some((family, _)) = x.library_size() {
+            let sizes: Vec<(String, bool)> = library
+                .iter()
+                .find(|f| f.name == family)
+                .map(|f| f.sizes.iter().map(|s| (s.clone(), true)).collect())
+                .unwrap_or_default();
+            select_row(
+                b,
+                t,
+                "frame-size",
+                &tr("common-size"),
+                Role::FrameSize,
+                &sizes,
+                size_index_in(x, &library),
+                None,
+            );
+        } else if x.family == ProfileFamily::Custom {
             list(
                 b,
                 t,
@@ -668,6 +694,15 @@ pub(crate) fn body(
                 items_of(Role::FrameSketch),
                 field == AppliedField::FrameSketch,
             );
+            if x.sketch.is_some() {
+                b.spawn((
+                    Role::FrameSaveProfile,
+                    cadrs_ui::Button::new("frame-save-profile")
+                        .label(tr("model-frame-save-profile"))
+                        .outline()
+                        .build(t),
+                ));
+            }
         } else {
             let sizes: Vec<(String, bool)> = cadrs_core::frame::size_names(x.family)
                 .into_iter()
@@ -886,6 +921,70 @@ pub(crate) fn body(
     });
 }
 
+/// The library's families, with the feature's own where the library lacks it (a document from
+/// another computer).
+fn library_families(x: &FrameFeature) -> Vec<cadrs_core::frame_library::Family> {
+    let mut out = cadrs_core::frame_library::families();
+    if let Some((family, size)) = x.library_size() {
+        match out.iter_mut().find(|f| f.name == family) {
+            Some(f) if !f.sizes.iter().any(|s| s == size) => f.sizes.push(size.to_string()),
+            Some(_) => {}
+            None => out.push(cadrs_core::frame_library::Family {
+                name: family.to_string(),
+                sizes: vec![size.to_string()],
+            }),
+        }
+    }
+    out
+}
+
+/// The Profile select's choice: a standard family, Custom, or a library family after them.
+fn family_index(x: &FrameFeature, library: &[cadrs_core::frame_library::Family]) -> usize {
+    match x.library_size() {
+        Some((family, _)) => library
+            .iter()
+            .position(|f| f.name == family)
+            .map_or(0, |i| ProfileFamily::ALL.len() + i),
+        None => index_of(&ProfileFamily::ALL, &x.family),
+    }
+}
+
+fn size_index_in(x: &FrameFeature, library: &[cadrs_core::frame_library::Family]) -> usize {
+    match x.library_size() {
+        Some((family, size)) => library
+            .iter()
+            .find(|f| f.name == family)
+            .and_then(|f| f.sizes.iter().position(|s| s == size))
+            .unwrap_or(0),
+        None => size_index(x),
+    }
+}
+
+/// Uses a library family's size (`None`: its first, or the one it has now).
+fn use_library(x: &mut FrameFeature, family: &str, size: Option<&str>) {
+    let library = library_families(x);
+    let Some(f) = library.iter().find(|f| f.name == family) else {
+        return;
+    };
+    let size = size
+        .or_else(|| {
+            x.library_size()
+                .map(|l| l.1)
+                .filter(|s| f.sizes.iter().any(|z| z == s))
+        })
+        .or(f.sizes.first().map(String::as_str))
+        .map(str::to_string);
+    let Some(size) = size else { return };
+    if x.library_size() == Some((family, size.as_str())) {
+        return;
+    }
+    if let Some(p) = cadrs_core::frame_library::load(family, &size) {
+        x.set_family(ProfileFamily::Custom);
+        x.sketch = None;
+        x.library = Some(p);
+    }
+}
+
 fn size_index(x: &FrameFeature) -> usize {
     cadrs_core::frame::size_names(x.family)
         .iter()
@@ -918,8 +1017,8 @@ pub(crate) fn select_index(kind: &FeatureKind, role: Role) -> Option<usize> {
         return crate::gear_ui::select_index(kind, role);
     };
     Some(match role {
-        Role::FrameFamily => index_of(&ProfileFamily::ALL, &x.family),
-        Role::FrameSize => size_index(x),
+        Role::FrameFamily => family_index(x, &library_families(x)),
+        Role::FrameSize => size_index_in(x, &library_families(x)),
         Role::FrameAnchor => index_of(&Anchor::ALL, &x.anchor),
         Role::FrameCorner => index_of(&CornerType::ALL, &x.corner),
         Role::FrameOverride(i) => index_of(&CornerType::ALL, &x.overrides.get(i as usize)?.corner),
@@ -935,12 +1034,40 @@ pub(crate) fn select(k: &mut FeatureKind, role: Role, i: usize) {
     };
     let corner = CornerType::ALL[i.min(CornerType::ALL.len() - 1)];
     match role {
-        Role::FrameFamily => x.set_family(ProfileFamily::ALL[i.min(ProfileFamily::ALL.len() - 1)]),
-        Role::FrameSize => {
-            if let Some(s) = cadrs_core::frame::size_names(x.family).get(i) {
-                x.size = s.to_string();
+        Role::FrameFamily => match ProfileFamily::ALL.get(i) {
+            Some(f) => {
+                // Leaving a library size (an imported section is kept under Custom).
+                if x.library_size().is_some() {
+                    x.library = None;
+                }
+                x.set_family(*f);
             }
-        }
+            None => {
+                let library = library_families(x);
+                if let Some(f) = library.get(i - ProfileFamily::ALL.len()) {
+                    use_library(x, &f.name, None);
+                }
+            }
+        },
+        Role::FrameSize => match x.library_size() {
+            Some((family, _)) => {
+                let family = family.to_string();
+                let library = library_families(x);
+                let size = library
+                    .iter()
+                    .find(|f| f.name == family)
+                    .and_then(|f| f.sizes.get(i))
+                    .cloned();
+                if let Some(size) = size {
+                    use_library(x, &family, Some(&size));
+                }
+            }
+            None => {
+                if let Some(s) = cadrs_core::frame::size_names(x.family).get(i) {
+                    x.size = s.to_string();
+                }
+            }
+        },
         Role::FrameAnchor => x.anchor = Anchor::ALL[i.min(Anchor::ALL.len() - 1)],
         Role::FrameCorner => x.corner = corner,
         Role::FrameOverride(j) => {

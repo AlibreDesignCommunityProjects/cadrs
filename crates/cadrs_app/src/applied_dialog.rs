@@ -351,6 +351,8 @@ pub(crate) enum Role {
     FrameTrimPlanes,
     /// A member override's angle, by its place in the list.
     FrameMemberAngle(u8),
+    /// Saves the Custom profile's sketch to the profile library.
+    FrameSaveProfile,
     // The Gear (`crate::gear_ui`).
     GearFace,
     GearShaft,
@@ -2865,6 +2867,17 @@ fn on_button(a: On<Activate>, q: Query<&Role>, mut commands: Commands) {
                 }
             });
         }
+        Ok(Role::FrameSaveProfile) => commands.queue(|world: &mut World| {
+            if let Some(Feature {
+                kind: FeatureKind::Frame(x),
+                ..
+            }) = current(world)
+                && let Some(sketch) = x.sketch
+            {
+                crate::frame_library::open(world, sketch);
+            }
+            world.resource_mut::<InputFocus>().clear();
+        }),
         Ok(Role::FrameOverrideTurn(i)) => {
             let i = *i;
             change(&mut commands, "Next pair", move |k| {

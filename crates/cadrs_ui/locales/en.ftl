@@ -7602,6 +7602,18 @@ model-frame-family-channel = Channel (UPN)
 # IPE is a European I-beam standard; keep it.
 model-frame-family-ibeam = I-beam (IPE)
 model-frame-family-custom = Custom (sketch)
+# Saves a sketch's section to the person's own profile library (a sketch's menu, the Frame dialog).
+model-frame-save-profile = Save to profile library…
+model-frame-save-profile-title = Save to profile library
+model-frame-save-profile-family = Family
+model-frame-save-profile-family-placeholder = A folder of sizes, e.g. Box sections
+model-frame-save-profile-pick = A family the library has
+model-frame-save-profile-size = Size
+model-frame-save-profile-note = Saved in { $folder }. The Frame dialog lists the family after Custom (sketch), with its sizes.
+model-frame-save-profile-bad-name = Give the family and the size names without / \ : * ? " < > |
+model-frame-save-profile-no-regions = The sketch has no closed regions to save
+model-frame-save-profile-saved = Saved { $family } { $size } to the profile library
+model-frame-save-profile-replaced = Replaced { $family } { $size } in the profile library
 # Which point of the section lies on the path.
 model-frame-alignment = Alignment
 model-frame-anchor-top-left = Top left

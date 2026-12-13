@@ -583,6 +583,48 @@ fn a_custom_profile_is_its_sketch_regions() {
 }
 
 #[test]
+fn a_profile_saved_to_the_library_builds_as_its_sketch() {
+    use cadrs_core::frame_library;
+    let mut st = Studio::new();
+    let profile = st.sketch(
+        PlaneRef::Front,
+        vec![polyline(
+            &[(-5.0, -10.0), (5.0, -10.0), (5.0, 10.0), (-5.0, 10.0)],
+            true,
+        )],
+    );
+    let path = st.sketch(
+        PlaneRef::Top,
+        vec![polyline(&[(0.0, 0.0), (150.0, 0.0), (150.0, 100.0)], false)],
+    );
+    let (groups, _) =
+        rebuild::sweep_groups(&st.features(), &[], &[profile], cadrs_core::BodyType::Solid);
+    let regions: Vec<_> = groups
+        .iter()
+        .flat_map(|g| cadrs_core::brep::profile(g).regions)
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    assert!(frame_library::save_in(dir.path(), "Bad/name", "1", regions.clone()).is_err());
+    frame_library::save_in(dir.path(), "Box sections", "10x20", regions.clone()).unwrap();
+    frame_library::save_in(dir.path(), "Box sections", "8x20", regions).unwrap();
+    let families = frame_library::families_in(dir.path());
+    assert_eq!(families.len(), 1);
+    assert_eq!(families[0].name, "Box sections");
+    assert_eq!(families[0].sizes, ["8x20", "10x20"]);
+
+    let mut x = FrameFeature::default();
+    x.set_family(ProfileFamily::Custom);
+    x.library = frame_library::load_in(dir.path(), "Box sections", "10x20");
+    assert_eq!(x.library_size(), Some(("Box sections", "10x20")));
+    x.path = vec![PathRef::Sketch(path)];
+    st.frame(x);
+    let b = st.build();
+    assert_eq!(b.parts.len(), 2);
+    assert!(close(total(&b), 200.0 * 250.0, 1e-6), "{}", total(&b));
+    assert_eq!(b.frames[0].profile, "Box sections 10x20");
+}
+
+#[test]
 fn every_standard_size_builds_a_straight_member() {
     for family in ProfileFamily::ALL {
         if family == ProfileFamily::Custom {

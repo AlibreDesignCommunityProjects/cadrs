@@ -20,6 +20,7 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>Ctrl</kbd>+<kbd>Y</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo |
 | <kbd>Alt</kbd>+<kbd>C</kbd> | Search tools |
 | <kbd>Alt</kbd>+<kbd>click</kbd> | Look here: point it out to everyone in a shared document |
+| <kbd>Tab</kbd> | Shortcut toolbar |
 | <kbd>Ctrl</kbd>+<kbd>1 … Ctrl</kbd>+<kbd>9</kbd> | Document tab 1 to 9 |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
 
@@ -123,3 +124,4 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>Shift</kbd>+<kbd>R</kbd> | Radial dimension |
 | <kbd>Shift</kbd>+<kbd>D</kbd> | Diameter dimension |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Update from this workspace |
+| <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | Next / previous table cell |

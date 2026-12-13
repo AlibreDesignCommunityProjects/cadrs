@@ -7,7 +7,7 @@
 use std::sync::Mutex;
 
 use bevy::prelude::*;
-use bevy::text::FontWeight;
+use bevy::text::{FontWeight, Justify, LineBreak};
 use bevy::ui_widgets::{Activate, observe};
 use cadrs_core::FeatureId;
 use cadrs_core::frame_library;
@@ -120,15 +120,19 @@ pub fn open(world: &mut World, sketch: FeatureId) {
                         .width(Val::Px(330.0))
                         .build(t),
                 );
+                // The folder path has no spaces to break at, so words may break mid-word.
                 b.spawn((
                     Name::new("frame-profile-note"),
-                    t.text(
+                    t.paragraph(
                         tr_with("model-frame-save-profile-note", &[("folder", &folder)]),
                         t.font_sm,
-                        FontWeight::NORMAL,
                         t.muted_foreground,
                     ),
+                ))
+                .insert((
+                    TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
                     Node {
+                        max_width: Val::Percent(100.0),
                         margin: UiRect::top(Val::Px(8.0)),
                         ..default()
                     },

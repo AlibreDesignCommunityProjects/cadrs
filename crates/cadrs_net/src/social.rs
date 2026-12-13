@@ -218,7 +218,7 @@ impl ProtocolHandler for Handler {
                     if self.tx.send(Letter { from, bytes, reply }).is_err() {
                         Err("cadrs is closing".to_string())
                     } else {
-                        match tokio::time::timeout(ANSWER_WITHIN, answer).await {
+                        match n0_future::time::timeout(ANSWER_WITHIN, answer).await {
                             Ok(Ok(r)) => r,
                             Ok(Err(_)) => Err("The letter was not taken".into()),
                             Err(_) => Err("cadrs did not answer".into()),
@@ -264,7 +264,7 @@ pub fn start_send(
             let streams = conn.open_bi().await.map_err(|e| e.to_string())?;
             Ok::<_, String>((conn, streams))
         };
-        let (conn, (mut send, mut recv)) = tokio::time::timeout(REACH_WITHIN, reach)
+        let (conn, (mut send, mut recv)) = n0_future::time::timeout(REACH_WITHIN, reach)
             .await
             .map_err(|_| "timed out".to_string())
             .and_then(|r| r)

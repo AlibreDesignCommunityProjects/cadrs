@@ -554,6 +554,9 @@ shell-notice-whats-new-body = The cadrs mark at the top left is the menu now: La
 # { $version } is the new version's number ("0.9.1").
 shell-notice-update-title = cadrs { $version } is available
 shell-notice-update-body = Click to read the release notes and update.
+# The browser version, when the last visit stopped (a crash): the experimental features were turned off so it could start.
+shell-notice-flags-off-title = Experimental features turned off
+shell-notice-flags-off-body = cadrs stopped the last time it ran, so it started with the experimental features off. Turn them on again in Preferences › Feature flags.
 shell-notice-none = You're all caught up
 
 ## crates/cadrs_app/src/network.rs

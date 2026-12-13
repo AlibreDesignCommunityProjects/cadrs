@@ -299,6 +299,7 @@ impl PrefsDialog {
                 p.touchpad_swipe = d.touchpad_swipe;
                 p.scroll_device = d.scroll_device;
                 p.sketch_view_normal = d.sketch_view_normal;
+                p.sketch_snap_to_parts = d.sketch_snap_to_parts;
                 p.space_mouse_zoom = d.space_mouse_zoom;
                 p.space_mouse_speed = d.space_mouse_speed;
             }
@@ -823,6 +824,17 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                             ),
                         )
                         .note("preferences-sketch-view-normal-note"),
+                        Row::new(
+                            "pref-sketch-snap-to-parts",
+                            tr("preferences-sketch-inference"),
+                            "sketch snap infer inference constrain automatic part edge corner \
+                             vertex model external",
+                            Control::Switch(
+                                tr("preferences-sketch-snap-to-parts"),
+                                p.sketch_snap_to_parts,
+                            ),
+                        )
+                        .note("preferences-sketch-snap-to-parts-note"),
                     ],
                 },
                 // Issues #230, #305: two fingers on a touchpad, and which device scrolls.
@@ -1845,6 +1857,7 @@ fn previewed(base: Preferences, draft: &Preferences, kept: &Preferences) -> Pref
         touchpad_swipe: draft.touchpad_swipe,
         scroll_device: draft.scroll_device,
         sketch_view_normal: kept.sketch_view_normal,
+        sketch_snap_to_parts: kept.sketch_snap_to_parts,
         space_mouse_zoom: draft.space_mouse_zoom,
         space_mouse_speed: draft.space_mouse_speed,
         language: kept.language,
@@ -2025,6 +2038,7 @@ fn on_switch(ev: On<SwitchChange>, q: Query<&Name>, mut commands: Commands) {
         "pref-orbit-about-pointer" => |s, on| s.draft.orbit_about_pointer = on,
         "pref-invert-wheel-zoom" => |s, on| s.draft.invert_wheel_zoom = on,
         "pref-sketch-view-normal" => |s, on| s.draft.sketch_view_normal = on,
+        "pref-sketch-snap-to-parts" => |s, on| s.draft.sketch_snap_to_parts = on,
         "pref-p2p-autoconnect" => |s, on| s.draft.autoconnect_p2p = on,
         "pref-public-documents" => |s, on| s.draft.public_documents = on,
         "pref-mcp-enabled" => |s, on| s.draft.mcp.enabled = on,

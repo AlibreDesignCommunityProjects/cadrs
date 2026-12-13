@@ -707,6 +707,10 @@ pub struct Preferences {
     /// snaps (issue #140). Off unless the user turns it on.
     #[serde(default)]
     pub snap_to_grid: bool,
+    /// Sketch drawing tools snap to the edges and corners of the parts made before the sketch
+    /// and constrain to them, as the constraint tools do (issue #509). On unless turned off.
+    #[serde(default = "default_true")]
+    pub sketch_snap_to_parts: bool,
     /// The ground grid's look, or none ([`GridStyle`]).
     #[serde(default)]
     pub grid: GridStyle,
@@ -1062,6 +1066,7 @@ impl Default for Preferences {
             touchpad_swipe: TouchpadSwipe::default(),
             scroll_device: ScrollDevice::default(),
             snap_to_grid: false,
+            sketch_snap_to_parts: true,
             grid: GridStyle::default(),
             frame_stats: FrameStatsMode::default(),
             display_quality: DisplayChoice::default(),
@@ -1425,6 +1430,7 @@ mod tests {
             touchpad_swipe: TouchpadSwipe::Pan,
             scroll_device: ScrollDevice::Touchpad,
             snap_to_grid: true,
+            sketch_snap_to_parts: false,
             grid: GridStyle::Off,
             frame_stats: FrameStatsMode::Fps,
             display_quality: DisplayChoice::Low,

@@ -340,6 +340,9 @@ preferences-touch-hold-note = Lifted without moving, it is a right-click, which 
 preferences-sketch-view = Sketch
 preferences-sketch-view-normal = View normal to the sketch plane
 preferences-sketch-view-normal-note = When a sketch gets its plane, and when one is opened for editing, the view turns square to it with the sketch's axes along the screen's, as N does.
+preferences-sketch-inference = Inference
+preferences-sketch-snap-to-parts = Snap and constrain to part edges while drawing
+preferences-sketch-snap-to-parts-note = Sketch tools snap to the edges and corners of the parts made before the sketch, wherever they lie, and constrain what they draw to them. Shift held turns inference off for a click.
 # The heading of the SpaceMouse settings (3Dconnexion's 6-DoF controller; keep the product name).
 preferences-space-mouse-heading = SpaceMouse
 preferences-space-mouse-zoom = Zoom by

@@ -616,7 +616,10 @@ pub(crate) fn fit_using(
     sel: impl FnOnce(&Sketch) -> Option<Vec<crate::SketchEntity>>,
 ) -> FitOp {
     let mut trial = s.clone();
-    let using = crate::SketchOp::UseConstruction { items };
+    let using = crate::SketchOp::UseReference {
+        items,
+        shown: vec![],
+    };
     if using.apply_raw(&mut trial).is_err() {
         return FitOp::Invalid;
     }

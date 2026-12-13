@@ -1247,6 +1247,29 @@ pub struct Sketch {
     /// is held fixed like any used curve (sketches saved before, until they regenerate).
     #[serde(default, skip_serializing_if = "slotmap::SecondaryMap::is_empty")]
     pub carriers: slotmap::SecondaryMap<CurveId, (Vec2, Vec2)>,
+    /// Used curves and points that are only there for a constraint or dimension to refer to
+    /// (outside geometry a tool snapped to or picked, [`external`]): not drawn, and deleted
+    /// once nothing refers to them ([`Sketch::prune_references`]). A reference curve's points
+    /// are reference points too, unless something else of the sketch is drawn there.
+    #[serde(default, skip_serializing_if = "References::is_empty")]
+    pub references: References,
+}
+
+/// See [`Sketch::references`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct References {
+    // Not a `SecondaryMap<_, ()>`: MessagePack (the kernel process's) reads its `Some(())` back
+    // as `None`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub curves: std::collections::BTreeSet<CurveId>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub points: std::collections::BTreeSet<PointId>,
+}
+
+impl References {
+    pub fn is_empty(&self) -> bool {
+        self.curves.is_empty() && self.points.is_empty()
+    }
 }
 
 /// A boundary imprinted from a part face's edge (S21): see [`Sketch::imprint`].
@@ -1357,6 +1380,7 @@ impl PartialEq for Sketch {
                 .carriers
                 .iter()
                 .all(|(k, v)| other.carriers.get(k) == Some(v))
+            && self.references == other.references
     }
 }
 
@@ -1477,6 +1501,101 @@ impl Sketch {
         for c in users {
             self.remove_curve(c);
         }
+    }
+
+    /// True for a curve that is only a reference ([`Sketch::references`]).
+    pub fn is_reference_curve(&self, c: CurveId) -> bool {
+        self.references.curves.contains(&c) && self.curves.contains_key(c)
+    }
+
+    /// The points that are only references ([`Sketch::references`]): those that no curve but
+    /// a reference uses.
+    pub fn reference_points(&self) -> std::collections::HashSet<PointId> {
+        if self.references.points.is_empty() {
+            return Default::default();
+        }
+        let mut out: std::collections::HashSet<PointId> = self
+            .references
+            .points
+            .iter()
+            .copied()
+            .filter(|p| self.points.contains_key(*p))
+            .collect();
+        for (k, c) in &self.curves {
+            if !self.references.curves.contains(&k) {
+                for p in self.kind_points(k, &c.kind) {
+                    out.remove(&p);
+                }
+            }
+        }
+        out
+    }
+
+    /// Deletes the [`Sketch::references`] that no constraint (but its own Use), dimension or
+    /// shown point refers to any more.
+    pub fn prune_references(&mut self) {
+        if self.references.is_empty() {
+            return;
+        }
+        let refs: Vec<CurveId> = self
+            .references
+            .curves
+            .iter()
+            .copied()
+            .filter(|k| self.curves.contains_key(*k))
+            .collect();
+        for k in refs {
+            let hidden = self.reference_points();
+            let pts = self.curve_points(k);
+            let own_use =
+                |c: &Constraint| matches!(*c, ConstraintOf::Use(CurveRef::Curve(x), _) if x == k);
+            let wanted = pts.iter().any(|p| !hidden.contains(p))
+                || self.constraints.values().any(|c| {
+                    !own_use(c) && (c.uses_curve(k) || pts.iter().any(|p| c.uses_point(*p)))
+                })
+                || self
+                    .dimensions
+                    .values()
+                    .any(|d| d.kind.uses_curve(k) || pts.iter().any(|p| d.kind.uses_point(*p)));
+            if !wanted {
+                self.remove_curve(k);
+            }
+        }
+        let refs: Vec<PointId> = self
+            .references
+            .points
+            .iter()
+            .copied()
+            .filter(|p| self.points.contains_key(*p) && !self.point_in_use(*p))
+            .collect();
+        for p in refs {
+            let own_pierce = |c: &Constraint| matches!(*c, ConstraintOf::Pierce(PointRef::Point(x), _) if x == p);
+            let wanted = self
+                .constraints
+                .values()
+                .any(|c| !own_pierce(c) && c.uses_point(p))
+                || self.dimensions.values().any(|d| d.kind.uses_point(p));
+            if !wanted {
+                self.remove_point(p);
+            }
+        }
+        let (curves, points) = (&self.curves, &self.points);
+        self.references.curves.retain(|k| curves.contains_key(*k));
+        self.references.points.retain(|k| points.contains_key(*k));
+    }
+
+    /// Shows a reference ([`Sketch::references`]): the curve or point `link` holds.
+    pub(crate) fn show_reference(&mut self, link: Link) -> bool {
+        if let Some(c) = self.linked_curve(link)
+            && self.references.curves.remove(&c)
+        {
+            for p in self.curve_points(c) {
+                self.references.points.remove(&p);
+            }
+            return true;
+        }
+        self.linked_point(link)
+            .is_some_and(|p| self.references.points.remove(&p))
     }
 
     /// True if a curve uses the point.

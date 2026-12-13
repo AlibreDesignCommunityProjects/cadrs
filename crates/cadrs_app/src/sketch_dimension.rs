@@ -408,7 +408,10 @@ fn place(world: &mut World, mut d: Dimension) {
             if let Err(e) = doc.execute(&EditSketch {
                 element,
                 feature,
-                op: SketchOp::UseConstruction { items },
+                op: SketchOp::UseReference {
+                    items,
+                    shown: vec![],
+                },
             }) {
                 warn!("cannot use the part edge to dimension to: {e}");
                 return;

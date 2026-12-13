@@ -317,7 +317,8 @@ struct ShellSnapshot {
 /// One tab of the tab bar's level (P3E.2).
 #[derive(Debug, Clone, PartialEq)]
 enum StripEntry {
-    Tab(ElementId, String, TabKind),
+    /// A tab: its id, name, kind and icon.
+    Tab(ElementId, String, TabKind, &'static str),
     /// A folder: its id, name and the number of tabs in it.
     Folder(ElementId, String, usize),
 }
@@ -1383,19 +1384,6 @@ impl TabKind {
             TabKind::VariableStudio => "variable-studio",
         }
     }
-
-    /// The tab's icon (P3C.1: a drawing sheet for Drawing tabs, D2.10).
-    fn icon(self) -> &'static str {
-        match self {
-            TabKind::PartStudio => "part-studio",
-            TabKind::Assembly => "assembly",
-            TabKind::Drawing => "details",
-            TabKind::PcbStudio => "pcb-studio",
-            TabKind::Render => "render-studio",
-            TabKind::CamStudio => "cam-studio",
-            TabKind::VariableStudio => "variable-studio",
-        }
-    }
 }
 
 fn snapshot_of(doc: &ActiveDocument) -> ShellSnapshot {
@@ -1404,10 +1392,14 @@ fn snapshot_of(doc: &ActiveDocument) -> ShellSnapshot {
     let tabs = layout
         .iter()
         .filter_map(|n| match n {
-            cadrs_core::tab_tree::TabNode::Tab(id) => doc
-                .doc
-                .element(*id)
-                .map(|e| StripEntry::Tab(e.id, e.name.clone(), TabKind::of(&e.kind))),
+            cadrs_core::tab_tree::TabNode::Tab(id) => doc.doc.element(*id).map(|e| {
+                StripEntry::Tab(
+                    e.id,
+                    e.name.clone(),
+                    TabKind::of(&e.kind),
+                    crate::tab_preview::tab_icon(e),
+                )
+            }),
             cadrs_core::tab_tree::TabNode::Folder { id, name, .. } => {
                 Some(StripEntry::Folder(*id, name.clone(), n.tabs().len()))
             }
@@ -1448,8 +1440,8 @@ fn rebuild_tabs(
             .iter()
             .map(|e| match e {
                 // (A studio of instances alone is an assembly to whoever names its tab.)
-                StripEntry::Tab(id, n, _) if places_only(&doc, *id) => (n.as_str(), "assembly"),
-                StripEntry::Tab(_, n, k) => (n.as_str(), k.slug()),
+                StripEntry::Tab(id, n, ..) if places_only(&doc, *id) => (n.as_str(), "assembly"),
+                StripEntry::Tab(_, n, k, _) => (n.as_str(), k.slug()),
                 StripEntry::Folder(_, n, _) => (n.as_str(), "folder"),
             })
             .collect::<Vec<_>>(),
@@ -1467,10 +1459,10 @@ fn rebuild_tabs(
                 None => tab,
             };
             match entry {
-                StripEntry::Tab(id, name, kind) => {
+                StripEntry::Tab(id, name, _, icon) => {
                     s.spawn((
                         keyed(Tab::new(node, name.clone()))
-                            .icon(kind.icon())
+                            .icon(*icon)
                             .selected(Some(*id) == new.active)
                             .build(&theme),
                         TabButton(*id),

@@ -67,7 +67,7 @@ pub const SHORTCUTS: &[(usize, &str, &str, u8)] = &[
     (0, "`", "view-shortcut-select-other", OFF),
     (0, "Alt+C", "view-shortcut-search-tools", 0),
     (0, "Alt+click", "view-shortcut-look-here", LOCKED),
-    (0, "S", "view-shortcut-shortcut-toolbar", OFF),
+    (0, "Tab", "view-shortcut-shortcut-toolbar", 0),
     (0, "Alt+T", "view-shortcut-tab-manager", OFF),
     (0, "Ctrl+1 … Ctrl+9", "view-shortcut-document-tab", 0),
     (0, "Ctrl+Space", "view-shortcut-cycle-tabs", OFF),
@@ -160,7 +160,7 @@ pub const SHORTCUTS: &[(usize, &str, &str, u8)] = &[
     (5, "Shift+D", "view-shortcut-diameter-dimension", 0),
     (5, "N", "view-shortcut-note", OFF),
     (5, "Ctrl+Q", "view-shortcut-update-workspace", 0),
-    (5, "Tab / Shift+Tab", "view-shortcut-next-cell", OFF),
+    (5, "Tab / Shift+Tab", "view-shortcut-next-cell", 0),
     (4, "Shift", "view-shortcut-no-inferencing", LOCKED),
 ];
 

@@ -1399,6 +1399,18 @@ fn scenario_course_ps2_search_tools() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_popup_toolbar() {
+    run_scenario("popup_toolbar");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_popup_toolbar_assembly() {
+    run_scenario("popup_toolbar_assembly");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_p6_cube_corner() {
     run_scenario("course_p6_cube_corner");
 }

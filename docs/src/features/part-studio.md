@@ -41,6 +41,10 @@ sets the input in the configuration shown, and is refused outside its limits. Pi
 entry again disconnects the field, which keeps its value. The sketch option **Show dimension
 names** shows each dimension's name (D1, D2…) beside its value.
 
+In an assembly, a part's limits hold too: a configuration column or a wire that gives an
+instance's Value input a value outside the part's limits is refused, and so is picking an
+assembly configuration whose row does.
+
 ### New, Add, Remove and Intersect
 
 Features that make solids (Extrude, Revolve, Sweep, Loft, and part patterns and mirrors) have a

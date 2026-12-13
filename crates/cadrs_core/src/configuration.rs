@@ -1522,6 +1522,27 @@ pub fn activate(
     Ok(())
 }
 
+thread_local! {
+    /// Values an assembly gave an instance's input that the input's limits refused, since
+    /// [`take_breaches`] last ran.
+    static BREACHES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records a value an instance's input refused (kept: the first few).
+pub(crate) fn note_breach(why: String) {
+    BREACHES.with(|b| {
+        let mut b = b.borrow_mut();
+        if b.len() < 8 {
+            b.push(why);
+        }
+    });
+}
+
+/// The values refused since the last call ([`note_breach`]), cleared.
+pub fn take_breaches() -> Vec<String> {
+    BREACHES.with(|b| std::mem::take(&mut *b.borrow_mut()))
+}
+
 /// The parameters that read a Value input's `#name` as a whole (a field typed `#Length`):
 /// (studio, parameter, input).
 pub fn value_readers(doc: &Document) -> Vec<(ElementId, ParamTarget, ConfigInputId)> {

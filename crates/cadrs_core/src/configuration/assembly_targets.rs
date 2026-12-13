@@ -434,6 +434,10 @@ fn set_input(
         }
         _ => return false,
     };
+    if let Err(e) = x.check_value(&v) {
+        super::note_breach(format!("an assembly instance's {e}"));
+        return false;
+    }
     let studio = studio_of(i);
     let mut values = i
         .configuration

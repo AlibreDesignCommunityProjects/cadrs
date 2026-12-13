@@ -286,6 +286,7 @@ impl History {
         let deferring = crate::parts::Deferring::enter();
         let listed = crate::assembly::placed::listed(doc);
         let readers = crate::configuration::value_readers(doc);
+        crate::configuration::take_breaches();
         if let Err(e) = cmd
             .apply(doc)
             .and_then(|()| crate::configuration::follow_value_edits(doc, &readers))
@@ -306,6 +307,13 @@ impl History {
         crate::configuration::refresh_copies(doc);
         // What a studio places has its entries in the feature list.
         crate::assembly::placed::sync_after(doc, &listed);
+        // An assembly gave an instance's input a value its part's limits refuse.
+        if let Some(why) = crate::configuration::take_breaches().into_iter().next() {
+            before.restore(doc);
+            drop(deferring);
+            crate::parts::take_deferred();
+            return Err(CommandError::Invalid(why));
+        }
         drop(deferring);
         let after = Snapshot::take(doc, scope)?;
         if after == before {

@@ -744,3 +744,89 @@ fn a_thread_swept_along_a_helix_on_its_cylinder_joins_it() {
         parts.iter().map(volume).collect::<Vec<_>>()
     );
 }
+
+/// Planes on a 3D sketch's points and curves: Three point through three of its points, Point
+/// normal square to its line, Curve point square to its arc.
+#[test]
+fn planes_stand_on_a_3d_sketch() {
+    use cadrs_core::plane::{PlaneEntity, PlaneFeature, PlaneType};
+    use cadrs_core::sketch3d::{Sketch3dCurve, Sketch3dFeature};
+    let mut st = Studio::new();
+    let sk = st.add(
+        "3D sketch",
+        FeatureKind::Sketch3d(Sketch3dFeature {
+            curves: vec![
+                Sketch3dCurve::Line {
+                    start: [0.0, 0.0, 10.0],
+                    end: [20.0, 0.0, 10.0],
+                },
+                Sketch3dCurve::Line {
+                    start: [20.0, 0.0, 10.0],
+                    end: [20.0, 30.0, 10.0],
+                },
+                Sketch3dCurve::Arc {
+                    start: [0.0, 0.0, 0.0],
+                    mid: [5.0, 0.0, 5.0],
+                    end: [10.0, 0.0, 0.0],
+                },
+            ],
+            ..Default::default()
+        }),
+    );
+    let pt = |curve, point| PlaneEntity::Sketch3dPoint {
+        sketch: sk,
+        curve,
+        point,
+    };
+    let three = st.add(
+        "Plane",
+        FeatureKind::Plane(PlaneFeature {
+            kind: PlaneType::ThreePoint,
+            entities: vec![pt(0, 0), pt(0, 1), pt(1, 1)],
+            ..Default::default()
+        }),
+    );
+    let normal = st.add(
+        "Plane",
+        FeatureKind::Plane(PlaneFeature {
+            kind: PlaneType::PointNormal,
+            entities: vec![
+                PlaneEntity::Sketch3dCurve {
+                    sketch: sk,
+                    curve: 0,
+                },
+                pt(1, 1),
+            ],
+            ..Default::default()
+        }),
+    );
+    let on_arc = st.add(
+        "Plane",
+        FeatureKind::Plane(PlaneFeature {
+            kind: PlaneType::CurvePoint,
+            entities: vec![
+                PlaneEntity::Sketch3dCurve {
+                    sketch: sk,
+                    curve: 2,
+                },
+                pt(2, 1),
+            ],
+            ..Default::default()
+        }),
+    );
+    let b = st.build();
+    let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-6);
+    let f = b.planes.get(&three).expect("the three point plane built");
+    assert!(near(f.origin, [0.0, 0.0, 10.0]), "{:?}", f.origin);
+    assert!(f.normal()[2].abs() > 1.0 - 1e-9, "{:?}", f.normal());
+    let f = b.planes.get(&normal).expect("the point normal plane built");
+    assert!(near(f.origin, [20.0, 30.0, 10.0]), "{:?}", f.origin);
+    assert!(f.normal()[0].abs() > 1.0 - 1e-9, "{:?}", f.normal());
+    // The arc's top, where its tangent runs along X.
+    let f = b.planes.get(&on_arc).expect("the curve point plane built");
+    assert!(near(f.origin, [5.0, 0.0, 5.0]), "{:?}", f.origin);
+    assert!(f.normal()[0].abs() > 1.0 - 1e-6, "{:?}", f.normal());
+    let features = st.features();
+    let f = features.iter().find(|f| f.id == three).unwrap();
+    assert!(f.parents().contains(&sk));
+}

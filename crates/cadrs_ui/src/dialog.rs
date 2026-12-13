@@ -369,10 +369,11 @@ fn close_on_escape(
     q_dialogs: Query<(Entity, &GlobalZIndex), With<DialogRoot>>,
     q_menus: Query<(), With<MenuDismissLayer>>,
     q_lists: Query<&crate::SearchSelectState>,
+    value_list_esc: Option<Res<crate::value_list::EscapeTaken>>,
     mut commands: Commands,
 ) {
     // Esc closes an open menu, or a dropdown's open list, before the dialog under it.
-    let list_open = crate::search_select::any_open(&q_lists);
+    let list_open = crate::search_select::any_open(&q_lists) || value_list_esc.is_some_and(|e| e.0);
     for k in keys.read() {
         if k.state != ButtonState::Pressed
             || k.shortcut_code() != KeyCode::Escape

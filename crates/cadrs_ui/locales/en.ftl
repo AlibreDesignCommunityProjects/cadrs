@@ -1285,7 +1285,8 @@ shell-tool-cut-list = Cut list
 shell-tool-direct-edit = Move face, Delete face, Simplify
 shell-tool-linear-pattern = Linear pattern
 shell-tool-circular-pattern = Circular pattern
-shell-tool-driven-pattern = Pattern driven pattern: a copy at each instance of a part's pattern
+# The assembly's Pattern driven pattern: a copy at each instance of a part's pattern.
+shell-tool-driven-pattern = Pattern driven pattern
 shell-tool-curve-pattern = Curve pattern
 shell-tool-mirror = Mirror
 shell-tool-boolean = Boolean (Union, Subtract, Intersect)

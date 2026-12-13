@@ -89,6 +89,7 @@ pub mod toast;
 pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
+pub mod value_list;
 pub mod variable_list;
 pub mod version_graph;
 pub mod virtual_rows;
@@ -230,6 +231,7 @@ pub use toolbar::{
 };
 pub use tooltip::{Tooltip, TooltipFigure, TooltipStyle};
 pub use tree::{TreeItem, TreeRowToggle, TreeRowToggled, TreeToggle, tree_guide};
+pub use value_list::{ValueForget, ValueList, ValueListNode};
 pub use variable_list::{
     ListedVariable, NewVariable, VariableList, VariableListNode, complete_variable, list_key,
     set_variable_text,
@@ -359,6 +361,7 @@ impl Plugin for CadrsUiPlugin {
                 command_palette::CommandPalettePlugin,
             ))
             .add_plugins(variable_list::VariableListPlugin)
+            .add_plugins(value_list::ValueListPlugin)
             .add_plugins(gesture::GesturePlugin)
             .add_plugins(file_picker::FilePickerPlugin)
             .add_plugins(radio::RadioPlugin)

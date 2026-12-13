@@ -3235,6 +3235,12 @@ fn scenario_configurations_properties() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_properties_remembered_values() {
+    run_scenario("properties_remembered_values");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_configurations_render() {
     run_scenario("configurations_render");
 }

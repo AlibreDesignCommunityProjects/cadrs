@@ -247,6 +247,7 @@ ui-text-dialog-characters = { $count }/{ $max }자
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = 새 변수…
+ui-value-list-forget = 추천 목록에서 제거
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = 작업 공간

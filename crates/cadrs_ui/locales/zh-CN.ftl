@@ -247,6 +247,7 @@ ui-text-dialog-characters = { $count }/{ $max } 个字符
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = 新建变量…
+ui-value-list-forget = 从建议中移除
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = 工作区

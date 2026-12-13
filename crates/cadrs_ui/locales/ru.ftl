@@ -247,6 +247,7 @@ ui-text-dialog-characters = Символов: { $count }/{ $max }
 
 ## crates/cadrs_ui/src/variable_list.rs
 ui-variable-list-new-variable = Новая переменная…
+ui-value-list-forget = Убрать из подсказок
 
 ## crates/cadrs_ui/src/version_graph.rs
 ui-version-graph-workspace = Рабочая область

@@ -467,6 +467,7 @@ ui-text-dialog-characters = { $count }/{ $max } characters
 ## crates/cadrs_ui/src/variable_list.rs
 # The last row of the variable suggestions, which makes a new variable.
 ui-variable-list-new-variable = New variable…
+ui-value-list-forget = Remove from suggestions
 
 ## crates/cadrs_ui/src/version_graph.rs
 # The version graph's legend: the symbol for the workspace (the editable state of a branch).

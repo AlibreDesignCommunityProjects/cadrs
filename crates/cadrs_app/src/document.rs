@@ -6409,6 +6409,10 @@ fn on_feature_context_menu(
                 "feature-copy-sketch",
                 tr("shell-doc-copy-sketch"),
             ))
+            .item(
+                MenuItem::new("feature-save-frame-profile", tr("model-frame-save-profile"))
+                    .disabled(editing),
+            )
             .item(if shown_dims.0.contains(&row.0) {
                 MenuItem::new("feature-hide-dimensions", tr("shell-doc-hide-dimensions"))
             } else {
@@ -6640,6 +6644,9 @@ fn on_feature_menu_action(
         // P3D.1 (IR5.5).
         "feature-copy-sketch" => {
             commands.queue(move |world: &mut World| crate::feature_menu::copy_sketch(world, id))
+        }
+        "feature-save-frame-profile" => {
+            commands.queue(move |world: &mut World| crate::frame_library::open(world, id))
         }
         "feature-export-dxf" => commands.queue(move |world: &mut World| {
             crate::export_dialog::open(world, crate::export_dialog::ExportSource::Sketch(id))

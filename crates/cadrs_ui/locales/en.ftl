@@ -8215,7 +8215,7 @@ config-panel-tooltip = Configuration
 config-yes = Yes
 config-no = No
 config-add-input = Add input
-config-add-input-tooltip = Add a List or Checkbox input
+config-add-input-tooltip = Add a List, Checkbox or Value input
 # The Configuration panel's button for the assembly's own properties, and its tooltip.
 config-properties = Properties
 config-properties-tooltip = Give the assembly its own part number, description or other property in each configuration
@@ -8228,6 +8228,8 @@ config-configuration = Configuration
 config-default-tag = default
 config-list = List
 config-checkbox = Checkbox
+# A Value input: a length, angle or number set per configuration, which can be limited.
+config-value = Value
 config-move-up = Move up
 config-move-down = Move down
 config-move-left = Move left

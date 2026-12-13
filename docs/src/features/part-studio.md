@@ -26,7 +26,8 @@ A configured Part Studio shows its configuration at the top of the feature list,
 value in one line ("M8, 40, A4"); its tooltip names each input. Click it to open the
 **Configuration** panel and pick another.
 
-A Value input (a Length, an Angle or a Number) can be limited under its row in the panel:
+A Value input (a Length, an Angle or a Number; **Add input ▸ Value** in the panel) can be
+limited under its row in the panel:
 **limits** take a minimum and a maximum (ends included; empty, no limit) and **allowed** a list
 of the only values it may take, separated by `;` (`100 mm; 200 mm; 400 mm`). With allowed values
 the value is picked from a drop-down. A value outside the limits is refused, in the panel, for an

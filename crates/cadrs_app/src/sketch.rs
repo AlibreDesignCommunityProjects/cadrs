@@ -3429,6 +3429,11 @@ mod tests {
         let feature = w.resource::<SketchSession>().feature;
         accept_sketch(w);
         assert_eq!(w.resource::<Selection>().0, vec![Pick::Feature(feature)]);
+        // Extrude and Revolve take it as their profile.
+        w.init_resource::<crate::parts::PartCache>();
+        let picks = w.resource::<Selection>().0.clone();
+        let pre = crate::extrude::preselected(w, &picks).expect("the sketch is preselected");
+        assert_eq!(pre.sketches, vec![feature]);
 
         // Closing it by leaving (another tool, another tab) does not select it.
         edit_sketch(w, feature);

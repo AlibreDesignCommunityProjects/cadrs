@@ -14,6 +14,9 @@
 //! libraries in [`LIBRARIES`], their machines in [`MACHINES`]. Exports go to [`DOWNLOADS`], and each file written there is
 //! handed to the browser as a download. Files to import come from the browser's file chooser,
 //! copied into `cadrs_ui::file_picker::UPLOADS`. Neither of those two folders is kept.
+//!
+//! A run that panicked (or stopped before it got going) starts the next with the feature flags
+//! off ([`cadrs_app::safe_start`]).
 
 use std::path::PathBuf;
 
@@ -77,6 +80,9 @@ pub fn run() -> AppExit {
     // has no UDP). The identity in use names the key, kept with the documents; the page goes
     // online when the user connects, or at start with *Connect when cadrs starts*.
     let root = PathBuf::from(DOCUMENTS);
+    // Before the preferences are read: a run that panicked starts this one with the feature
+    // flags off, so an experimental feature that panics can't stop every load.
+    let safe_start = cadrs_app::safe_start::begin(&root);
     let ids = cadrs_app::identity::load(&root);
     app.add_plugins(cadrs_net::NetPlugin {
         identity: Some(ids.key_path(&root)),
@@ -103,6 +109,7 @@ pub fn run() -> AppExit {
     }
     // The top bar's star count (the page is always the latest release: it never checks for one).
     app.insert_resource(cadrs_app::github::FetchStars);
+    app.add_plugins(cadrs_app::safe_start::SafeStartPlugin(safe_start));
     app.add_plugins((CadrsUiPlugin, CadrsAppPlugin, crate::areas::AreaPlugins))
         .run()
 }

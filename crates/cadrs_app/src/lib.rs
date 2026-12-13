@@ -131,6 +131,7 @@ pub mod replace_reference;
 pub mod revolve;
 pub mod revolve_dialog;
 pub mod rib_ui;
+pub mod safe_start;
 pub mod scale_ui;
 pub mod script;
 pub mod search_tools;

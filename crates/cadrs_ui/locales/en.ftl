@@ -1370,6 +1370,7 @@ shell-doc-open-new-window = Open in new window
 shell-doc-show-code = Show code
 # Makes a copy of the tab (a verb).
 shell-doc-duplicate = Duplicate
+shell-doc-duplicate-tab = Duplicate tab
 # { $name } is the tab's name.
 shell-doc-create-drawing-of = Create Drawing of { $name }…
 shell-doc-thumbnail = Select as document thumbnail
@@ -1555,6 +1556,15 @@ shell-landing-link-placeholder = Paste the link someone shared with you, or a pu
 shell-landing-join-button = Join
 shell-landing-no-folders = No additional folders
 shell-landing-copy-document = Copy document
+# Generate next part number on a part or assembly that already has one.
+shell-overwrite-part-number = Overwrite part number?
+shell-overwrite-part-number-question = This already has part number { $number }. Replace it with the next part number?
+shell-overwrite-part-number-ok = Overwrite
+# A copied document's or duplicated tab's parts and assemblies that have a part number.
+shell-copy-part-numbers = Part numbers ({ $count })
+shell-copy-part-numbers-new = Generate new part numbers
+shell-copy-part-numbers-keep = Keep them as they are
+shell-copy-part-numbers-warning = Duplicate part numbers will be created ({ $count }): the copies keep the same numbers as the originals.
 shell-landing-new-document-name = New document name
 # { $name } is the document's name.
 shell-landing-trash-question = Move “{ $name }” to the trash?

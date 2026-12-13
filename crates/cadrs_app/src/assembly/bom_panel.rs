@@ -1256,22 +1256,6 @@ fn on_context_menu(
             if row.top_level {
                 return;
             }
-            let has_pn = world.resource::<BomUi>().bom.as_ref().and_then(|(_, b)| {
-                let i = b
-                    .columns
-                    .iter()
-                    .position(|c| *c == BomColumn::Property(PropertyKey::PartNumber))?;
-                Some(!row.cells[i].is_empty())
-            });
-            let has_pn = has_pn.unwrap_or_else(|| {
-                !cadrs_core::properties::text(
-                    &world.resource::<ActiveDocument>().doc,
-                    row.key.owner,
-                    PropertyKey::PartNumber,
-                    None,
-                )
-                .is_empty()
-            });
             // TD9.4 (P3E.5): Switch to the row's Part Studio (its part selected) or subassembly
             // tab; not for standard content (no tab of this document) or an Item.
             let tab = match row.key.owner {
@@ -1314,10 +1298,10 @@ fn on_context_menu(
                     MenuItem::new("bom-row-material", tr("asm-assign-material"))
                         .disabled(row.key.owner.is_assembly()),
                 )
-                .item(
-                    MenuItem::new("bom-row-part-number", tr("asm-bom-generate-next-number"))
-                        .disabled(has_pn),
-                )
+                .item(MenuItem::new(
+                    "bom-row-part-number",
+                    tr("asm-bom-generate-next-number"),
+                ))
                 .item(switch);
             let theme = world.resource::<Theme>().clone();
             let mut cm = world.commands();
@@ -1705,7 +1689,20 @@ fn context_action(world: &mut World, for_: BomMenuFor, item: &str) {
                     crate::material_dialog::open_material_for(world, vec![row.key.owner])
                 }
                 "bom-row-part-number" => {
-                    crate::part_numbering::generate(world, vec![row.key.owner], |w, c| run(w, c));
+                    let owner = row.key.owner;
+                    let current = cadrs_core::properties::text(
+                        &world.resource::<ActiveDocument>().doc,
+                        owner,
+                        PropertyKey::PartNumber,
+                        None,
+                    );
+                    if current.is_empty() {
+                        crate::part_numbering::generate(world, vec![owner], |w, c| run(w, c));
+                    } else {
+                        crate::copy_part_numbers::ask_overwrite(world, &current, move |w| {
+                            crate::part_numbering::regenerate(w, vec![owner], |w, c| run(w, c));
+                        });
+                    }
                 }
                 "bom-row-switch-to" => super::menu::switch_to_owner(world, row.key.owner),
                 _ => {}

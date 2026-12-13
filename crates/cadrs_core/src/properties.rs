@@ -1331,7 +1331,17 @@ impl GenerateMissingPartNumbers {
     }
 
     fn plan_and_next(&self, doc: &Document) -> (Vec<(PropertyOwner, String)>, u64) {
-        let used = part_numbers_in_use(doc);
+        self.plan_avoiding(doc, &[])
+    }
+
+    /// As [`Self::plan`] and [`Self::next`], skipping `taken` too.
+    fn plan_avoiding(
+        &self,
+        doc: &Document,
+        taken: &[String],
+    ) -> (Vec<(PropertyOwner, String)>, u64) {
+        let mut used = part_numbers_in_use(doc);
+        used.extend_from_slice(taken);
         let mut next = self.scheme.next.max(1);
         let mut out: Vec<(PropertyOwner, String)> = Vec::new();
         let mut seen: Vec<PropertyOwner> = Vec::new();
@@ -1376,9 +1386,144 @@ impl Command for GenerateMissingPartNumbers {
     }
 }
 
+/// The parts and assemblies of `elements` that have a Part number of their own, in tab and part
+/// order: what a copy of those tabs would duplicate.
+pub fn numbered_owners(doc: &Document, elements: &[ElementId]) -> Vec<PropertyOwner> {
+    let has = |n: &Option<String>| n.as_deref().is_some_and(|n| !n.trim().is_empty());
+    let mut out = Vec::new();
+    for &element in elements {
+        let Some(e) = doc.element(element) else {
+            continue;
+        };
+        for p in e.part_props() {
+            if has(&p.properties.part_number) {
+                out.push(PropertyOwner::Part {
+                    element,
+                    part: p.part,
+                });
+            }
+        }
+        if let Some(a) = e.assembly_model()
+            && has(&a.properties.part_number)
+        {
+            out.push(PropertyOwner::Assembly { element });
+        }
+    }
+    out
+}
+
+/// **Renumber** a copy's parts and assemblies: each of `owners` gets the next number of the
+/// scheme in place of the one it has, as [`GenerateMissingPartNumbers`] gives them. One undo
+/// step; the caller moves the scheme on to [`Self::next`].
+#[derive(Debug, Clone)]
+pub struct RenumberParts {
+    pub owners: Vec<PropertyOwner>,
+    pub scheme: NumberingScheme,
+}
+
+impl RenumberParts {
+    fn generate(&self) -> GenerateMissingPartNumbers {
+        GenerateMissingPartNumbers {
+            owners: self.owners.clone(),
+            scheme: self.scheme.clone(),
+        }
+    }
+
+    /// Clears the owners' numbers and returns them: the new ones skip them.
+    fn clear(&self, doc: &mut Document) -> Result<Vec<String>, CommandError> {
+        let old: Vec<String> = self
+            .owners
+            .iter()
+            .map(|o| text(doc, *o, PropertyKey::PartNumber, None))
+            .filter(|n| !n.is_empty())
+            .collect();
+        for o in &self.owners {
+            set(
+                doc,
+                *o,
+                PropertyKey::PartNumber,
+                &PropertyValue::Text(String::new()),
+            )?;
+        }
+        Ok(old)
+    }
+
+    fn plan_and_next(&self, doc: &Document) -> (Vec<(PropertyOwner, String)>, u64) {
+        let mut probe = doc.clone();
+        let old = self.clear(&mut probe).unwrap_or_default();
+        self.generate().plan_avoiding(&probe, &old)
+    }
+
+    /// The new numbers, in order.
+    pub fn plan(&self, doc: &Document) -> Vec<(PropertyOwner, String)> {
+        self.plan_and_next(doc).0
+    }
+
+    /// The running number to give after these.
+    pub fn next(&self, doc: &Document) -> u64 {
+        self.plan_and_next(doc).1
+    }
+}
+
+impl Command for RenumberParts {
+    fn label(&self) -> String {
+        "Generate new part numbers".into()
+    }
+    fn scope(&self) -> Scope {
+        Scope::Whole
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let plan = self.plan(doc);
+        self.clear(doc)?;
+        for (o, n) in plan {
+            set(doc, o, PropertyKey::PartNumber, &PropertyValue::Text(n))?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod numbering_tests {
     use super::*;
+
+    /// A copy's parts get new numbers, past the ones in use, and keep the rest of their
+    /// properties.
+    #[test]
+    fn renumbering_gives_a_copy_new_numbers() {
+        let mut doc = Document::new("Copy");
+        let ps = doc.elements[0].id;
+        let a = PartId::new(crate::ids::FeatureId::new(), 0);
+        let b = PartId::new(crate::ids::FeatureId::new(), 1);
+        let parts = doc.element_mut(ps).unwrap().part_props_mut().unwrap();
+        for (part, n) in [(a, "PRT-000001"), (b, "")] {
+            let mut p = PartProps::new(part);
+            p.properties.part_number = Some(n.into());
+            p.properties.description = Some("Plate".into());
+            parts.push(p);
+        }
+        let owners = numbered_owners(&doc, &[ps]);
+        assert_eq!(
+            owners,
+            vec![PropertyOwner::Part {
+                element: ps,
+                part: a
+            }]
+        );
+        let cmd = RenumberParts {
+            owners,
+            scheme: NumberingScheme::default(),
+        };
+        let next = cmd.next(&doc);
+        cmd.apply(&mut doc).unwrap();
+        let own = PropertyOwner::Part {
+            element: ps,
+            part: a,
+        };
+        let n = text(&doc, own, PropertyKey::PartNumber, None);
+        assert!(!n.is_empty() && n != "PRT-000001", "{n}");
+        assert_eq!(text(&doc, own, PropertyKey::Description, None), "Plate");
+        assert!(next > NumberingScheme::default().next);
+    }
 
     /// #495: a document from before kept its own numbering scheme; it reads, the scheme dropped.
     #[test]

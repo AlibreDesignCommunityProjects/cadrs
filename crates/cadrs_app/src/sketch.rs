@@ -703,6 +703,10 @@ pub fn accept_sketch(world: &mut World) {
     };
     doc.squash_element_since(s.mark, s.element, label);
     end_session(world);
+    // The closed sketch stays selected, so Extrude, Revolve and the other part tools take it.
+    if let Some(mut selection) = world.get_resource_mut::<Selection>() {
+        selection.0 = vec![Pick::Feature(s.feature)];
+    }
 }
 
 /// ✕ / Esc: removes a new sketch or reverts an edit, as an undoable step.
@@ -782,6 +786,10 @@ pub fn finish_session(world: &mut World) {
     accept_sketch(world);
     if world.contains_resource::<SketchSession>() {
         cancel_sketch(world);
+    }
+    // Only an accept the user asked for leaves the sketch selected.
+    if let Some(mut selection) = world.get_resource_mut::<Selection>() {
+        selection.0.clear();
     }
 }
 
@@ -1227,6 +1235,8 @@ pub(crate) fn sketch_keys(
                 commands.queue(|world: &mut World| {
                     accept_sketch(world);
                     if !world.contains_resource::<SketchSession>() {
+                        // A selected sketch would be taken as the next sketch's plane.
+                        world.resource_mut::<Selection>().0.clear();
                         // The mode change lands next frame; begin once it has.
                         world.insert_resource(RepeatSketch);
                     }
@@ -3407,6 +3417,28 @@ mod tests {
             .iter()
             .filter_map(|f| f.sketch().map(|s| s.geometry.curves.len()))
             .collect()
+    }
+
+    #[test]
+    fn an_accepted_sketch_stays_selected_for_the_part_tools() {
+        let mut app = app();
+        let w = app.world_mut();
+        begin_sketch(w);
+        set_plane(w, Some(PlaneRef::Top));
+        draw_line(w);
+        let feature = w.resource::<SketchSession>().feature;
+        accept_sketch(w);
+        assert_eq!(w.resource::<Selection>().0, vec![Pick::Feature(feature)]);
+        // Extrude and Revolve take it as their profile.
+        w.init_resource::<crate::parts::PartCache>();
+        let picks = w.resource::<Selection>().0.clone();
+        let pre = crate::extrude::preselected(w, &picks).expect("the sketch is preselected");
+        assert_eq!(pre.sketches, vec![feature]);
+
+        // Closing it by leaving (another tool, another tab) does not select it.
+        edit_sketch(w, feature);
+        finish_session(w);
+        assert!(w.resource::<Selection>().0.is_empty());
     }
 
     #[test]

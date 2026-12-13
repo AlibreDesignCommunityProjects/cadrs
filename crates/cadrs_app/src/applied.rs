@@ -258,6 +258,9 @@ pub enum AppliedField {
     PatternDirection2,
     PatternAxis,
     PatternPath,
+    /// #815: a linear direction's Up to reference.
+    PatternUpTo,
+    PatternUpTo2,
     SkipList,
     MirrorPlane,
     ConnectorOrigin,
@@ -509,7 +512,10 @@ impl AppliedSession {
                 skip_op: None,
                 ..none
             },
-            AppliedField::PatternDirection | AppliedField::PatternDirection2 => PickFilter {
+            AppliedField::PatternDirection
+            | AppliedField::PatternDirection2
+            | AppliedField::PatternUpTo
+            | AppliedField::PatternUpTo2 => PickFilter {
                 planes,
                 plane_features: true,
                 faces: true,
@@ -780,6 +786,26 @@ pub struct BeforeParts {
     pending: Option<((FeatureId, u64), cadrs_core::rebuild::Pending)>,
 }
 
+/// Whether the Model tab's pattern buttons pattern instances: in a studio of instances alone,
+/// one worked as an assembly, or with a placed instance selected.
+fn instance_pattern_wanted(world: &World) -> bool {
+    let Some(doc) = world.get_resource::<ActiveDocument>() else {
+        return false;
+    };
+    let Some(model) = crate::assembly::active_model(doc) else {
+        return false;
+    };
+    crate::assembly::instances_only(doc)
+        || world
+            .get_resource::<crate::assembly::AssemblyMode>()
+            .is_some_and(|m| m.0)
+        || world.resource::<Selection>().0.iter().any(|p| {
+            crate::assembly::instance_of(p)
+                .and_then(|i| model.instance(i))
+                .is_some_and(|i| !i.own)
+        })
+}
+
 /// Starts a new applied feature in the active Part Studio (the toolbar's buttons).
 pub fn begin(world: &mut World, kind: AppliedKind) {
     // A studio of instances alone has the instances' Mate connector tool
@@ -792,6 +818,23 @@ pub fn begin(world: &mut World, kind: AppliedKind) {
                 .get_resource::<crate::assembly::AssemblyMode>()
                 .is_some_and(|m| m.0))
     {
+        return;
+    }
+    // Linear and Circular pattern of placed instances is the instances' pattern: a Part Studio
+    // pattern copies the studio's own geometry and can't take an instance's edge as direction.
+    if let AppliedKind::Pattern(k) = kind
+        && let Some(t) = match k {
+            cadrs_core::pattern::PatternKind::Linear => {
+                Some(cadrs_core::assembly::pattern::PatternType::Linear)
+            }
+            cadrs_core::pattern::PatternKind::Circular => {
+                Some(cadrs_core::assembly::pattern::PatternType::Circular)
+            }
+            _ => None,
+        }
+        && instance_pattern_wanted(world)
+    {
+        crate::assembly::instance_pattern::open(world, t);
         return;
     }
     if world.contains_resource::<AppliedSession>() {

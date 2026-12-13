@@ -719,6 +719,18 @@ pub fn map_instances(feature: &mut MateFeature, f: &dyn Fn(InstanceId) -> Instan
                 c.instance = f(c.instance);
             }
         }
+        MateKind::Pattern(p) => {
+            for i in p.seeds.iter_mut() {
+                *i = f(*i);
+            }
+            for c in p.copies.iter_mut() {
+                c.seed = f(c.seed);
+                c.instance = f(c.instance);
+            }
+            if !p.direction.is_origin() {
+                p.direction.instance = f(p.direction.instance);
+            }
+        }
     }
 }
 
@@ -850,6 +862,18 @@ fn solver_model_at(doc: &Document, asm: &Assembly, depth: usize) -> Assembly {
                 && r.instances.iter().all(|i| ids.contains(i))
                 && r.targets.iter().all(|c| ids.contains(&c.instance))
         }
+        MateKind::Pattern(p) => {
+            p.copies
+                .retain(|c| ids.contains(&c.seed) && ids.contains(&c.instance));
+            p.seeds.retain(|i| ids.contains(i));
+            !p.seeds.is_empty()
+                && (p.direction.is_origin()
+                    || ids.contains(&p.direction.instance)
+                    || matches!(
+                        p.direction.anchor,
+                        super::connector::ConnectorAnchor::Local { .. }
+                    ))
+        }
         MateKind::Relation(_) | MateKind::Variable(_) => true,
         MateKind::Fix { instance, .. } => ids.contains(instance),
     });
@@ -934,6 +958,24 @@ pub fn place_in(
             Some(slot) => slot.1 = child_pose,
             None => s.overrides.push((child, child_pose)),
         }
+    }
+    // The pattern copies go where their seeds now put them.
+    if asm.mates.iter().any(|f| f.pattern().is_some()) {
+        // (Occurrences only for a direction on a part inside a subassembly.)
+        let inside = asm
+            .mates
+            .iter()
+            .filter_map(|f| f.pattern())
+            .any(|p| !p.direction.is_origin() && asm.instance(p.direction.instance).is_none());
+        let occ: HashMap<InstanceId, Pose> = match (inside, occ) {
+            (false, _) => HashMap::new(),
+            (true, Some(o)) => o.into_iter().map(|(k, o)| (k, o.pose)).collect(),
+            (true, None) => occurrences(doc, asm)
+                .into_iter()
+                .map(|o| (o.id, o.pose))
+                .collect(),
+        };
+        super::pattern::follow(asm, &|i| occ.get(&i).copied());
     }
     Ok(())
 }
@@ -1088,8 +1130,8 @@ fn move_into(
                     keep.push(f);
                 }
             }
-            // A Replicate stays at this level.
-            MateKind::Replicate(_) => {
+            // A Replicate or a pattern stays at this level.
+            MateKind::Replicate(_) | MateKind::Pattern(_) => {
                 map_instances(&mut f, &|c| {
                     if moved_occ.contains(&c) {
                         derive(sub, c)
@@ -1267,7 +1309,7 @@ fn move_out(
                     stay.push(f);
                 }
             }
-            MateKind::Replicate(_) => {
+            MateKind::Replicate(_) | MateKind::Pattern(_) => {
                 map_instances(&mut f, &|c| {
                     if moved_occ.contains(&c) {
                         c
@@ -1507,6 +1549,7 @@ impl Command for DissolveSubassembly {
             MateKind::Fix { instance, .. } => *instance != sub,
             MateKind::Mate(_)
             | MateKind::Replicate(_)
+            | MateKind::Pattern(_)
             | MateKind::Relation(_)
             | MateKind::Variable(_) => true,
         });

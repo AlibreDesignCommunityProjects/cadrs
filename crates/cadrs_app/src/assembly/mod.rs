@@ -53,6 +53,7 @@ pub mod groups;
 pub mod in_context;
 pub mod insert;
 pub mod insert_linked;
+pub mod instance_pattern;
 pub mod interference;
 pub mod items;
 pub mod linked_context;
@@ -173,6 +174,7 @@ impl Plugin for AssemblyPlugin {
                 named_positions::NamedPositionsPlugin,
                 explode::ExplodePlugin,
                 replicate_dialog::ReplicatePlugin,
+                instance_pattern::InstancePatternPlugin,
                 items::ItemsPlugin,
             ))
             .add_plugins((
@@ -1634,6 +1636,7 @@ fn sync_assembly_mode(
         Option<Res<replicate_dialog::ReplicateSession>>,
         Option<Res<insert::InsertSession>>,
         Option<Res<animate::AnimateSession>>,
+        Option<Res<instance_pattern::PatternSession>>,
     ),
     (studio_mode, q_dialogs): (
         Option<Res<State<crate::sketch::PartStudioMode>>>,
@@ -1657,6 +1660,7 @@ fn sync_assembly_mode(
         || tools.4.is_some()
         || tools.5.is_some()
         || tools.6.is_some()
+        || tools.7.is_some()
         || !asm.preview.is_empty()
         || !asm.ghosts.is_empty();
     let modelling = q_dialogs.iter().any(|n| !LOOKING.contains(&n.as_str()))

@@ -1189,6 +1189,11 @@ fn insert_item(world: &mut World, item: &Item, pose: Pose) {
         };
         let mut instance = instance;
         instance.configuration = crate::configuration_ui::insert_configuration(world, src);
+        // The first instance of a studio is its ground.
+        instance.fixed = world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.doc.element(element)?.assembly_model())
+            .is_none_or(|m| !m.instances.iter().any(|i| !i.own));
         if super::run(world, &InsertInstance { element, instance })
             && let Some(mut s) = world.get_resource_mut::<InsertSession>()
         {
@@ -1353,7 +1358,9 @@ fn insert_pointer(
 fn update_ghosts(world: &mut World) {
     let Some(s) = world.get_resource::<InsertSession>().cloned() else {
         // The Replicate dialog previews its copies as ghosts too (P3B.8).
-        if world.contains_resource::<super::replicate_dialog::ReplicateSession>() {
+        if world.contains_resource::<super::replicate_dialog::ReplicateSession>()
+            || world.contains_resource::<super::instance_pattern::PatternSession>()
+        {
             return;
         }
         let mut a = world.resource_mut::<super::AssemblyParts>();

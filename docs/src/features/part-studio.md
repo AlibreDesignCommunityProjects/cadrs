@@ -359,14 +359,25 @@ Linear pattern copies along a direction.
   pattern**, **Features to pattern** or **Faces to pattern**. A part pattern has the New, Add,
   Remove and Intersect tabs. The **+** beside the faces opens **Create selection**.
 - **Direction**: an edge, a sketch line, a face's or plane's normal, or a connector's Z axis.
-- **Distance** between instances, and **Instance count**, which counts the original. The arrow
-  reverses the direction.
-- **Centered** spreads the instances about the original.
+- **Spacing** picks what sets the instances:
+  - **Count and distance**: **Distance** between instances and **Instance count**, which counts
+    the original.
+  - **Count and extent**: the count spread over the **Extent**, the first to the last.
+  - **Distance and extent**: as many at the distance as fit in the extent. **Copy at end** adds
+    one exactly at the end when the distance doesn't divide it.
+  - **Gap list**: the gaps typed in turn, `10; 20; 30`, starting over when the count is longer.
+  - **Up to**: the last instance at the **Up to reference** (a plane, a flat face, an edge, a
+    sketch line or a connector), **Offset** short of it, the count spread evenly up to it.
+
+  The arrow reverses the direction.
+- **Centered** spreads the instances about the original (not with Up to).
 - **Second direction** adds another direction, with its own distance, count and **Centered**,
   for a grid.
 - **Reapply features** (feature pattern): each copy is rebuilt where it lands instead of copying
   the material, so it fits the part there.
-- **Skip instances**: click instances in the view to leave them out.
+- **Skip instances**: click instances in the view to leave them out. A feature pattern of a hole
+  at several points also shows a small dot at each copied hole: click one to leave out just that
+  hole.
 
 ## Circular pattern
 
@@ -391,6 +402,9 @@ the [linear pattern](#linear-pattern).
 - **Equal spacing** (on by default) spreads the instances evenly along the path. Off, it takes a
   **Distance** between them.
 - **Tangent to curve** (on by default) turns each copy to follow the path.
+- **Start along path**: how far along the path the original sits; the copies go on from there.
+- **Total distance**: the length along the path from the first instance to the last, over Equal
+  spacing and Distance.
 
 ## Mirror
 

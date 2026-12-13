@@ -1298,6 +1298,8 @@ shell-tool-cut-list = Cut list
 shell-tool-direct-edit = Move face, Delete face, Simplify
 shell-tool-linear-pattern = Linear pattern
 shell-tool-circular-pattern = Circular pattern
+# The assembly's Pattern driven pattern: a copy at each instance of a part's pattern.
+shell-tool-driven-pattern = Pattern driven pattern
 shell-tool-curve-pattern = Curve pattern
 shell-tool-mirror = Mirror
 shell-tool-boolean = Boolean (Union, Subtract, Intersect)
@@ -2795,6 +2797,31 @@ model-pattern-scale-runs = Runs
 model-reapply-features = Reapply features
 model-pattern-open-extend = Extend open ends
 model-pattern-open-skip = Skip copies that don't fit
+# A linear pattern's select: how its instances are spread (#815).
+model-pattern-spacing = Spacing
+model-pattern-spacing-count-distance = Count and distance
+model-pattern-spacing-count-extent = Count and extent
+model-pattern-spacing-distance-extent = Distance and extent
+# The instances are spaced by a list of gaps typed in turn.
+model-pattern-spacing-gap-list = Gap list
+# The last instance is placed at (short of) a picked reference.
+model-pattern-spacing-up-to = Up to
+# The length from the first instance to the last.
+model-pattern-extent = Extent
+# A checkbox: one more instance exactly at the end of the extent.
+model-pattern-copy-at-end = Copy at end
+# A field of gaps between instances, "10; 20; 30".
+model-pattern-gap-list = Gaps (10; 20; 30)
+model-pattern-up-to = Up to reference
+model-pattern-up-to-offset = Offset
+# A checkbox: the seed sits a set distance along a curve pattern's path.
+model-pattern-curve-start = Start along path
+model-pattern-curve-start-at = Start
+# A checkbox: the instances span a set length along the path.
+model-pattern-curve-total = Total distance
+model-pattern-curve-total-distance = Total distance
+# A skipped single opening in the Instances to skip list: "(1, 0) Hole 1, one hole".
+model-pattern-skipped-opening = { $instance } { $feature }, one hole
 model-mirror-plane = Mirror plane
 
 ## crates/cadrs_app/src/transform_ui.rs
@@ -3971,6 +3998,25 @@ asm-replicate-all-matching = All matching on the part
 asm-instance-count-one = 1 instance
 # { $count } is how many instances (not 1).
 asm-instance-count = { $count } instances
+# The assembly's Linear, Circular and Pattern driven pattern dialogs.
+asm-pattern-seeds-placeholder = Instances to pattern
+asm-pattern-direction-placeholder = Direction: an edge, face or axis
+asm-pattern-axis-placeholder = Axis: an edge, cylinder or axis
+asm-pattern-source-placeholder = A hole or copy of a part's pattern
+asm-pattern-distance = Distance
+asm-pattern-total-angle = Total angle
+asm-pattern-equal-spacing = Equal spacing
+asm-pattern-opposite = Opposite direction
+# { $axis } is X, Y or Z.
+asm-pattern-origin-axis = Origin { $axis } axis
+asm-pattern-edge = Edge
+asm-pattern-axis = Axis
+asm-pattern-face-normal = Face normal
+asm-pattern-part-pattern = Part pattern
+asm-pattern-skip-placeholder = Instances to skip
+# { $number } counts the original as 1.
+asm-pattern-skipped = Instance { $number }
+asm-pattern-skipped-of = Instance { $number } of { $seed }
 
 ## crates/cadrs_app/src/assembly/standard.rs
 # Standard content (library parts): the standard a part follows (ANSI, ISO…).

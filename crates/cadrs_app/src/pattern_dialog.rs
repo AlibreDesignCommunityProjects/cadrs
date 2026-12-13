@@ -25,7 +25,9 @@ use bevy::prelude::*;
 use cadrs_core::advanced::PathRef;
 use cadrs_core::document::{BooleanOp, DirectionRef};
 use cadrs_core::mate::{ConnectorOrigin, OriginType};
-use cadrs_core::pattern::{MirrorPlane, PatternKind, PatternType, index_label};
+use cadrs_core::pattern::{
+    CurveStart, LinearDirection, MirrorPlane, PatternKind, PatternType, Spacing, index_label,
+};
 use cadrs_core::{Feature, FeatureId, FeatureKind};
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
@@ -54,23 +56,31 @@ pub(crate) fn name(kind: &FeatureKind) -> Option<&'static str> {
 /// What decides the rows.
 pub(crate) fn layout(kind: &FeatureKind) -> Option<String> {
     Some(match kind {
-        FeatureKind::Pattern(x) => format!(
-            "pattern {} {:?} {:?} {:?} {} {} {} {} {} {} {} {} {} {:?}",
-            x.scale.is_some(),
-            x.kind,
-            x.pattern_type,
-            x.op,
-            x.merge_all,
-            x.second_on,
-            x.skip_on,
-            x.equal_spacing,
-            x.first.flip,
-            x.second.flip,
-            x.first.centered,
-            x.reapply,
-            x.tangent_to_curve,
-            x.open_ends
-        ),
+        FeatureKind::Pattern(x) => {
+            format!(
+                "pattern {} {:?} {:?} {:?} {} {} {} {} {} {} {} {} {} {:?}",
+                x.scale.is_some(),
+                x.kind,
+                x.pattern_type,
+                x.op,
+                x.merge_all,
+                x.second_on,
+                x.skip_on,
+                x.equal_spacing,
+                x.first.flip,
+                x.second.flip,
+                x.first.centered,
+                x.reapply,
+                x.tangent_to_curve,
+                x.open_ends
+            ) + &format!(
+                " {} {} {} {}",
+                spacing_layout(&x.first),
+                spacing_layout(&x.second),
+                x.curve_start.is_some(),
+                x.curve_total.is_some()
+            )
+        }
         FeatureKind::Mirror(x) => format!("mirror {:?} {:?} {}", x.mirror_type, x.op, x.merge_all),
         FeatureKind::MateConnector(x) => {
             format!(
@@ -228,6 +238,19 @@ pub(crate) fn items(
             .iter()
             .map(|d| direction_label(features, d))
             .collect(),
+        (FeatureKind::Pattern(x), r @ (Role::PatternUpTo | Role::PatternUpTo2)) => {
+            let d = if r == Role::PatternUpTo {
+                &x.first
+            } else {
+                &x.second
+            };
+            match &d.spacing {
+                Spacing::UpTo {
+                    reference: Some(r), ..
+                } => vec![direction_label(features, r)],
+                _ => Vec::new(),
+            }
+        }
         (FeatureKind::Pattern(x), Role::PatternAxis) => x
             .axis
             .iter()
@@ -244,9 +267,20 @@ pub(crate) fn items(
                 PathRef::Sketch(s) | PathRef::Curve(s) => name_of(features, *s),
             })
             .collect(),
-        (FeatureKind::Pattern(x), Role::SkipList) => {
-            x.skipped.iter().map(|i| index_label(*i)).collect()
-        }
+        (FeatureKind::Pattern(x), Role::SkipList) => x
+            .skipped
+            .iter()
+            .map(|i| index_label(*i))
+            .chain(x.skipped_members.iter().map(|m| {
+                tr_with(
+                    "model-pattern-skipped-opening",
+                    &[
+                        ("instance", &index_label(m.index)),
+                        ("feature", &name_of(features, m.feature)),
+                    ],
+                )
+            }))
+            .collect(),
         (FeatureKind::Pattern(x), Role::MergeScope) => parts(&x.merge_scope),
         (FeatureKind::Mirror(x), Role::PatternEntities) => seed_items(
             features,
@@ -306,6 +340,8 @@ pub(crate) fn list_field(role: Role) -> Option<AppliedField> {
         Role::PatternDirection2 => AppliedField::PatternDirection2,
         Role::PatternAxis => AppliedField::PatternAxis,
         Role::PatternPath => AppliedField::PatternPath,
+        Role::PatternUpTo => AppliedField::PatternUpTo,
+        Role::PatternUpTo2 => AppliedField::PatternUpTo2,
         Role::SkipList => AppliedField::SkipList,
         Role::MirrorPlane => AppliedField::MirrorPlane,
         Role::ConnectorOrigin => AppliedField::ConnectorOrigin,
@@ -725,6 +761,334 @@ fn merge_rows(
 }
 
 /// The rows of the dialog's body.
+/// What changes a linear direction's rows: its spacing type and Copy at end.
+fn spacing_layout(d: &LinearDirection) -> String {
+    match &d.spacing {
+        Spacing::DistanceAndExtent { copy_at_end, .. } => {
+            format!("{}{copy_at_end}", spacing_index(&d.spacing))
+        }
+        s => spacing_index(s).to_string(),
+    }
+}
+
+/// The Spacing select's entries, in order.
+const SPACING_KEYS: [&str; 5] = [
+    "model-pattern-spacing-count-distance",
+    "model-pattern-spacing-count-extent",
+    "model-pattern-spacing-distance-extent",
+    "model-pattern-spacing-gap-list",
+    "model-pattern-spacing-up-to",
+];
+
+fn spacing_index(s: &Spacing) -> usize {
+    match s {
+        Spacing::CountAndDistance => 0,
+        Spacing::CountAndExtent { .. } => 1,
+        Spacing::DistanceAndExtent { .. } => 2,
+        Spacing::CountAndList { .. } => 3,
+        Spacing::UpTo { .. } => 4,
+    }
+}
+
+/// Switches a direction's spacing type, starting from what it makes now (the extent its
+/// instances span, the distance as the one gap).
+fn set_spacing(d: &mut LinearDirection, i: usize) {
+    if i == spacing_index(&d.spacing) {
+        return;
+    }
+    let span = d.distance * f64::from(d.count.max(2) - 1);
+    d.spacing = match i {
+        1 => Spacing::CountAndExtent { extent: span },
+        2 => Spacing::DistanceAndExtent {
+            extent: span,
+            copy_at_end: false,
+        },
+        3 => Spacing::CountAndList {
+            gaps: vec![d.distance],
+        },
+        4 => Spacing::UpTo {
+            reference: None,
+            offset: 0.0,
+        },
+        _ => Spacing::CountAndDistance,
+    };
+}
+
+fn mm_text(v: f64) -> String {
+    let s = format!("{v:.4}");
+    format!("{} mm", s.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// The value of one of the #815 length fields, when the pattern shows it.
+fn spacing_number(x: &cadrs_core::pattern::PatternFeature, r: Role) -> Option<f64> {
+    let d = match r {
+        Role::PatternExtent | Role::PatternUpToOffset => &x.first,
+        Role::PatternExtent2 | Role::PatternUpToOffset2 => &x.second,
+        Role::PatternCurveStart => {
+            return x.curve_start.map(|c| match c {
+                CurveStart::Length(l) => l,
+                CurveStart::Fraction(f) => f,
+            });
+        }
+        Role::PatternCurveTotal => return x.curve_total,
+        _ => return None,
+    };
+    match (&d.spacing, r) {
+        (
+            Spacing::CountAndExtent { extent } | Spacing::DistanceAndExtent { extent, .. },
+            Role::PatternExtent | Role::PatternExtent2,
+        ) => Some(*extent),
+        (Spacing::UpTo { offset, .. }, Role::PatternUpToOffset | Role::PatternUpToOffset2) => {
+            Some(*offset)
+        }
+        _ => None,
+    }
+}
+
+fn set_spacing_number(x: &mut cadrs_core::pattern::PatternFeature, r: Role, v: f64) {
+    match r {
+        Role::PatternCurveStart => x.curve_start = Some(CurveStart::Length(v)),
+        Role::PatternCurveTotal => x.curve_total = Some(v),
+        _ => {
+            let d = match r {
+                Role::PatternExtent | Role::PatternUpToOffset => &mut x.first,
+                _ => &mut x.second,
+            };
+            match &mut d.spacing {
+                Spacing::CountAndExtent { extent } | Spacing::DistanceAndExtent { extent, .. } => {
+                    *extent = v
+                }
+                Spacing::UpTo { offset, .. } => *offset = v,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Parses a gap list, "10; 20; 30" (`;` or `,` between them, each a length > 0).
+pub(crate) fn parse_gaps(
+    text: &str,
+    units: &cadrs_sketch::units::Units,
+    vars: &dyn cadrs_sketch::units::Variables,
+) -> Option<Vec<f64>> {
+    let gaps: Option<Vec<f64>> = text
+        .split([';', ','])
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .map(|g| {
+            units
+                .eval_vars(g, cadrs_sketch::units::Quantity::Length, vars)
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.0)
+        })
+        .collect();
+    gaps.filter(|g| !g.is_empty() && g.len() <= 500)
+}
+
+pub(crate) fn set_gaps(k: &mut FeatureKind, role: Role, gaps: Vec<f64>) {
+    if let FeatureKind::Pattern(x) = k {
+        let d = if role == Role::PatternGaps2 {
+            &mut x.second
+        } else {
+            &mut x.first
+        };
+        d.spacing = Spacing::CountAndList { gaps };
+    }
+}
+
+fn gaps_text(d: &LinearDirection) -> String {
+    match &d.spacing {
+        Spacing::CountAndList { gaps } => gaps
+            .iter()
+            .map(|g| mm_text(*g).trim_end_matches(" mm").to_string())
+            .collect::<Vec<_>>()
+            .join("; "),
+        _ => String::new(),
+    }
+}
+
+/// A linear direction's spacing select and the rows its type takes (#815).
+#[allow(clippy::too_many_arguments)]
+fn spacing_rows(
+    b: &mut ChildSpawner,
+    t: &Theme,
+    name: &str,
+    d: &LinearDirection,
+    second: bool,
+    field: AppliedField,
+    items_of: &dyn Fn(Role) -> Vec<String>,
+) {
+    let n = if second { "2" } else { "" };
+    let pick = |a: Role, b: Role| if second { b } else { a };
+    let spacings: Vec<(String, bool)> = SPACING_KEYS.iter().map(|k| (tr(k), true)).collect();
+    select_row(
+        b,
+        t,
+        &format!("{name}-spacing{n}"),
+        &tr("model-pattern-spacing"),
+        pick(Role::PatternSpacing, Role::PatternSpacing2),
+        &spacings,
+        spacing_index(&d.spacing),
+        None,
+    );
+    let distance = |b: &mut ChildSpawner| {
+        number(
+            b,
+            t,
+            &format!("{name}-distance{n}"),
+            &tr("common-distance"),
+            pick(Role::PatternDistance, Role::PatternDistance2),
+            &d.distance_expr,
+            None,
+        )
+    };
+    let count = |b: &mut ChildSpawner| {
+        count_row(
+            b,
+            t,
+            &format!("{name}-count{n}"),
+            pick(Role::PatternCount, Role::PatternCount2),
+            count_text(d),
+            pick(Role::PatternFlip, Role::PatternFlip2),
+            d.flip,
+        )
+    };
+    let extent = |b: &mut ChildSpawner, v: f64| {
+        number(
+            b,
+            t,
+            &format!("{name}-extent{n}"),
+            &tr("model-pattern-extent"),
+            pick(Role::PatternExtent, Role::PatternExtent2),
+            &mm_text(v),
+            None,
+        )
+    };
+    match &d.spacing {
+        Spacing::CountAndDistance => {
+            distance(b);
+            count(b);
+        }
+        Spacing::CountAndExtent { extent: e } => {
+            extent(b, *e);
+            count(b);
+        }
+        Spacing::DistanceAndExtent {
+            extent: e,
+            copy_at_end,
+        } => {
+            distance(b);
+            extent(b, *e);
+            b.spawn(
+                OptionRow::new(
+                    format!("{name}-copy-end{n}"),
+                    tr("model-pattern-copy-at-end"),
+                )
+                .checked(*copy_at_end)
+                .build(t),
+            );
+            flip_button_any(
+                b,
+                t,
+                &format!("{name}-count{n}-flip"),
+                pick(Role::PatternFlip, Role::PatternFlip2),
+                d.flip,
+                &tr("common-opposite-direction"),
+            );
+        }
+        Spacing::CountAndList { .. } => {
+            number(
+                b,
+                t,
+                &format!("{name}-gaps{n}"),
+                &tr("model-pattern-gap-list"),
+                pick(Role::PatternGaps, Role::PatternGaps2),
+                &gaps_text(d),
+                None,
+            );
+            count(b);
+        }
+        Spacing::UpTo { offset, .. } => {
+            let role = pick(Role::PatternUpTo, Role::PatternUpTo2);
+            list(
+                b,
+                t,
+                &format!("{name}-up-to{n}-field"),
+                &tr("model-pattern-up-to"),
+                role,
+                items_of(role),
+                field
+                    == if second {
+                        AppliedField::PatternUpTo2
+                    } else {
+                        AppliedField::PatternUpTo
+                    },
+            );
+            number(
+                b,
+                t,
+                &format!("{name}-up-to-offset{n}"),
+                &tr("model-pattern-up-to-offset"),
+                pick(Role::PatternUpToOffset, Role::PatternUpToOffset2),
+                &mm_text(*offset),
+                None,
+            );
+            count(b);
+        }
+    }
+}
+
+/// A curve pattern's Start and Total distance rows (#815).
+fn curve_rows(
+    b: &mut ChildSpawner,
+    t: &Theme,
+    name: &str,
+    x: &cadrs_core::pattern::PatternFeature,
+) {
+    b.spawn(
+        OptionRow::new(
+            format!("{name}-curve-start"),
+            tr("model-pattern-curve-start"),
+        )
+        .checked(x.curve_start.is_some())
+        .build(t),
+    );
+    if let Some(s) = x.curve_start {
+        let text = match s {
+            CurveStart::Length(l) => mm_text(l),
+            CurveStart::Fraction(f) => mm_text(f),
+        };
+        number(
+            b,
+            t,
+            &format!("{name}-curve-start-at"),
+            &tr("model-pattern-curve-start-at"),
+            Role::PatternCurveStart,
+            &text,
+            None,
+        );
+    }
+    b.spawn(
+        OptionRow::new(
+            format!("{name}-curve-total"),
+            tr("model-pattern-curve-total"),
+        )
+        .checked(x.curve_total.is_some())
+        .build(t),
+    );
+    if let Some(v) = x.curve_total {
+        number(
+            b,
+            t,
+            &format!("{name}-curve-total-at"),
+            &tr("model-pattern-curve-total-distance"),
+            Role::PatternCurveTotal,
+            &mm_text(v),
+            None,
+        );
+    }
+}
+
 pub(crate) fn body(
     b: &mut ChildSpawner,
     t: &Theme,
@@ -831,24 +1195,28 @@ pub(crate) fn body(
                             items_of(Role::PatternDirection2),
                             field == AppliedField::PatternDirection2,
                         );
-                        number(
-                            b,
-                            t,
-                            &format!("{name}-distance2"),
-                            &tr("common-distance"),
-                            Role::PatternDistance2,
-                            &x.second.distance_expr,
-                            None,
-                        );
-                        count_row(
-                            b,
-                            t,
-                            &format!("{name}-count2"),
-                            Role::PatternCount2,
-                            count_text(&x.second),
-                            Role::PatternFlip2,
-                            x.second.flip,
-                        );
+                        if x.kind == PatternKind::Linear {
+                            spacing_rows(b, t, name, &x.second, true, field, items_of);
+                        } else {
+                            number(
+                                b,
+                                t,
+                                &format!("{name}-distance2"),
+                                &tr("common-distance"),
+                                Role::PatternDistance2,
+                                &x.second.distance_expr,
+                                None,
+                            );
+                            count_row(
+                                b,
+                                t,
+                                &format!("{name}-count2"),
+                                Role::PatternCount2,
+                                count_text(&x.second),
+                                Role::PatternFlip2,
+                                x.second.flip,
+                            );
+                        }
                         b.spawn(
                             OptionRow::new(
                                 format!("{name}-centered2"),
@@ -870,24 +1238,7 @@ pub(crate) fn body(
                             items_of(Role::PatternDirection),
                             field == AppliedField::PatternDirection,
                         );
-                        number(
-                            b,
-                            t,
-                            &format!("{name}-distance"),
-                            &tr("common-distance"),
-                            Role::PatternDistance,
-                            &x.first.distance_expr,
-                            None,
-                        );
-                        count_row(
-                            b,
-                            t,
-                            &format!("{name}-count"),
-                            Role::PatternCount,
-                            count_text(&x.first),
-                            Role::PatternFlip,
-                            x.first.flip,
-                        );
+                        spacing_rows(b, t, name, &x.first, false, field, items_of);
                         b.spawn(
                             OptionRow::new(
                                 format!("{name}-centered"),
@@ -997,6 +1348,7 @@ pub(crate) fn body(
                             .checked(x.tangent_to_curve)
                             .build(t),
                         );
+                        curve_rows(b, t, name, x);
                     }
                     PatternKind::Scale => {
                         count_row(
@@ -1202,6 +1554,9 @@ pub(crate) fn number_text(kind: &FeatureKind, role: Role) -> Option<String> {
         (FeatureKind::Pattern(x), Role::PatternAngle) => x.angle_expr.clone(),
         (FeatureKind::Pattern(x), Role::PatternScale) => x.scale.as_ref()?.expr.clone(),
         (FeatureKind::Pattern(x), Role::PatternScaleRuns) => scale_runs_text(x)?,
+        (FeatureKind::Pattern(x), r) if spacing_number(x, r).is_some() => {
+            mm_text(spacing_number(x, r)?)
+        }
         (FeatureKind::MateConnector(x), Role::ConnectorX) => x.offset_expr[0].clone(),
         (FeatureKind::MateConnector(x), Role::ConnectorY) => x.offset_expr[1].clone(),
         (FeatureKind::MateConnector(x), Role::ConnectorZ) => x.offset_expr[2].clone(),
@@ -1219,6 +1574,8 @@ pub(crate) fn select_index(kind: &FeatureKind, role: Role) -> Option<usize> {
         (FeatureKind::MateConnector(x), Role::ConnectorOriginType) => {
             index_of(&OriginType::ALL, &x.origin_type)
         }
+        (FeatureKind::Pattern(x), Role::PatternSpacing) => spacing_index(&x.first.spacing),
+        (FeatureKind::Pattern(x), Role::PatternSpacing2) => spacing_index(&x.second.spacing),
         _ => return crate::draft_ui::select_index(kind, role),
     })
 }
@@ -1241,6 +1598,8 @@ pub(crate) fn select(k: &mut FeatureKind, role: Role, i: usize) {
     match (k, role) {
         (FeatureKind::Pattern(x), Role::PatternType) => x.pattern_type = PatternType::ALL[i.min(2)],
         (FeatureKind::Mirror(x), Role::PatternType) => x.mirror_type = PatternType::ALL[i.min(2)],
+        (FeatureKind::Pattern(x), Role::PatternSpacing) => set_spacing(&mut x.first, i),
+        (FeatureKind::Pattern(x), Role::PatternSpacing2) => set_spacing(&mut x.second, i),
         (FeatureKind::MateConnector(x), Role::ConnectorOriginType) => {
             x.origin_type = OriginType::ALL[i.min(1)]
         }
@@ -1270,6 +1629,26 @@ pub(crate) fn checkbox(k: &mut FeatureKind, name: &str, on: bool) -> Option<&'st
                 "equal-spacing" => {
                     x.equal_spacing = on;
                     Some("Equal spacing")
+                }
+                "copy-end" | "copy-end2" => {
+                    let d = if part == "copy-end" {
+                        &mut x.first
+                    } else {
+                        &mut x.second
+                    };
+                    if let Spacing::DistanceAndExtent { copy_at_end, .. } = &mut d.spacing {
+                        *copy_at_end = on;
+                    }
+                    Some("Copy at end")
+                }
+                "curve-start" => {
+                    x.curve_start = on.then_some(CurveStart::Length(0.0));
+                    Some("Start")
+                }
+                "curve-total" => {
+                    x.curve_total =
+                        on.then(|| x.first.distance * f64::from(x.first.count.max(2) - 1));
+                    Some("Total distance")
                 }
                 "tangent" => {
                     x.tangent_to_curve = on;
@@ -1355,6 +1734,10 @@ pub(crate) fn is_checkbox(name: &str) -> bool {
                     | "centered2"
                     | "second"
                     | "equal-spacing"
+                    | "copy-end"
+                    | "copy-end2"
+                    | "curve-start"
+                    | "curve-total"
                     | "tangent"
                     | "scale"
                     | "reapply"
@@ -1404,7 +1787,16 @@ fn scale_runs_text(x: &cadrs_core::pattern::PatternFeature) -> Option<String> {
 pub(crate) fn is_signed(role: Role) -> bool {
     matches!(
         role,
-        Role::ConnectorX | Role::ConnectorY | Role::ConnectorZ | Role::ConnectorRotation
+        Role::ConnectorX
+            | Role::ConnectorY
+            | Role::ConnectorZ
+            | Role::ConnectorRotation
+            | Role::PatternExtent
+            | Role::PatternExtent2
+            | Role::PatternUpToOffset
+            | Role::PatternUpToOffset2
+            | Role::PatternCurveStart
+            | Role::PatternCurveTotal
     ) || crate::transform_ui::is_signed(role)
 }
 
@@ -1422,6 +1814,10 @@ pub(crate) fn number_label(role: Role) -> Option<&'static str> {
         Role::PatternAngle => "Angle",
         Role::PatternScale => "Scale",
         Role::PatternScaleRuns => "Scale runs",
+        Role::PatternExtent | Role::PatternExtent2 => "Extent",
+        Role::PatternUpToOffset | Role::PatternUpToOffset2 => "Offset",
+        Role::PatternCurveStart => "Start",
+        Role::PatternCurveTotal => "Total distance",
         Role::ConnectorX => "X translation",
         Role::ConnectorY => "Y translation",
         Role::ConnectorZ => "Z translation",
@@ -1473,6 +1869,9 @@ pub(crate) fn set_number(k: &mut FeatureKind, role: Role, v: f64, expr: String) 
                 k.runs = v.round().max(1.0) as u32;
             }
         }
+        (FeatureKind::Pattern(x), r) if spacing_number(x, r).is_some() => {
+            set_spacing_number(x, r, v)
+        }
         (
             FeatureKind::MateConnector(x),
             r @ (Role::ConnectorX | Role::ConnectorY | Role::ConnectorZ),
@@ -1520,9 +1919,25 @@ pub(crate) fn remove(k: &mut FeatureKind, role: Role, i: usize) {
         },
         (FeatureKind::Pattern(x), Role::PatternDirection) => x.first.direction = None,
         (FeatureKind::Pattern(x), Role::PatternDirection2) => x.second.direction = None,
+        (FeatureKind::Pattern(x), r @ (Role::PatternUpTo | Role::PatternUpTo2)) => {
+            let d = if r == Role::PatternUpTo {
+                &mut x.first
+            } else {
+                &mut x.second
+            };
+            if let Spacing::UpTo { reference, .. } = &mut d.spacing {
+                *reference = None;
+            }
+        }
         (FeatureKind::Pattern(x), Role::PatternAxis) => x.axis = None,
         (FeatureKind::Pattern(x), Role::PatternPath) => take(&mut x.path, i),
-        (FeatureKind::Pattern(x), Role::SkipList) => take(&mut x.skipped, i),
+        (FeatureKind::Pattern(x), Role::SkipList) => {
+            if i < x.skipped.len() {
+                take(&mut x.skipped, i)
+            } else {
+                take(&mut x.skipped_members, i - x.skipped.len())
+            }
+        }
         (FeatureKind::Pattern(x), Role::MergeScope) => take(&mut x.merge_scope, i),
         (FeatureKind::Mirror(x), Role::PatternEntities) => match x.mirror_type {
             PatternType::Part => take(&mut x.parts, i),
@@ -1556,5 +1971,47 @@ pub(crate) fn hole_connector_items(
 pub(crate) fn remove_hole_connector(x: &mut cadrs_core::applied::HoleFeature, i: usize) {
     if i < x.connectors.len() {
         x.connectors.remove(i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadrs_core::pattern::PatternFeature;
+    use cadrs_sketch::units::{NoVariables, Units};
+
+    #[test]
+    fn gap_lists_parse() {
+        let u = Units::default();
+        assert_eq!(
+            parse_gaps("10; 20,30 mm", &u, &NoVariables),
+            Some(vec![10.0, 20.0, 30.0])
+        );
+        assert_eq!(parse_gaps("10; -5", &u, &NoVariables), None);
+        assert_eq!(parse_gaps(" ; ", &u, &NoVariables), None);
+    }
+
+    #[test]
+    fn switching_spacing_keeps_what_it_makes() {
+        // 5 at 20 mm span 80 mm: Count and extent takes 80, the gap list [20].
+        let mut x = PatternFeature::new(PatternKind::Linear);
+        x.first.distance = 20.0;
+        x.first.count = 5;
+        set_spacing(&mut x.first, 1);
+        assert_eq!(x.first.spacing, Spacing::CountAndExtent { extent: 80.0 });
+        assert_eq!(spacing_number(&x, Role::PatternExtent), Some(80.0));
+        set_spacing(&mut x.first, 3);
+        assert_eq!(gaps_text(&x.first), "20");
+        set_spacing(&mut x.first, 4);
+        x.parts = vec![cadrs_core::PartId::new(FeatureId::new(), 0)];
+        x.first.direction = Some(DirectionRef::PlaneNormal(cadrs_sketch::PlaneRef::Right));
+        assert_eq!(x.problem(), Some("Select the Up to reference"));
+        let mut k = FeatureKind::Pattern(x);
+        set_number(&mut k, Role::PatternUpToOffset, 5.0, String::new());
+        let FeatureKind::Pattern(x) = &k else {
+            unreachable!()
+        };
+        assert_eq!(spacing_number(x, Role::PatternUpToOffset), Some(5.0));
+        assert_eq!(spacing_index(&x.first.spacing), 4);
     }
 }

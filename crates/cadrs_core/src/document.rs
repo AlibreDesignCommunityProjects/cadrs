@@ -1359,9 +1359,18 @@ impl Feature {
                 x.features.iter().for_each(|f| add(*f));
                 x.faces.iter().map(face).for_each(&mut add);
                 x.merge_scope.iter().for_each(|p| add(p.feature));
-                for d in [&x.first.direction, &x.second.direction]
-                    .into_iter()
-                    .flatten()
+                let up_to = |d: &crate::pattern::LinearDirection| match &d.spacing {
+                    crate::pattern::Spacing::UpTo { reference, .. } => *reference,
+                    _ => None,
+                };
+                for d in [
+                    x.first.direction,
+                    x.second.direction,
+                    up_to(&x.first),
+                    up_to(&x.second),
+                ]
+                .iter()
+                .flatten()
                 {
                     direction_parent(d).into_iter().for_each(&mut add);
                 }

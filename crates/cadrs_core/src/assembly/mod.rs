@@ -28,6 +28,7 @@ pub mod items;
 pub mod machine;
 pub mod managed_context;
 pub mod mate;
+pub mod pattern;
 pub mod placed;
 pub mod positions;
 pub mod relation;
@@ -323,7 +324,7 @@ pub struct Instance {
     /// parts are where that position puts them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<positions::NamedPositionId>,
-    /// The Replicate feature that made this instance (P3B.8, X16): listed under it.
+    /// The Replicate or pattern feature that made this instance (P3B.8, X16): listed under it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replicate: Option<mate::MateId>,
     /// P3G.1 (DV1, ER1): the reference of a **linked** instance (another document's element, or
@@ -1357,7 +1358,7 @@ pub fn resolve_local_connectors(
 ) -> Assembly {
     use connector::{ConnectorAnchor, MateConnector};
     // P3B.8: a Replicate's copied mates are solved as mates.
-    let mut out = replicate::expand(asm);
+    let mut out = pattern::expand(&replicate::expand(asm), solids);
     let resolve = |c: &mut MateConnector| {
         if let ConnectorAnchor::Local { id } = c.anchor {
             if let Some((instance, frame)) = local_connector_frame(asm, id, solids) {

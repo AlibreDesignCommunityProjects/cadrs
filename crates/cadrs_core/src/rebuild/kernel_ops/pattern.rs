@@ -448,27 +448,38 @@ impl Rebuilder {
         reference: Vector3<f64>,
     ) -> Result<Vec<Instance>, String> {
         let grid = x.grid();
-        let n1 = x.first.count.max(1);
+        let n1 = x.first_count();
         let number = |i: [u32; 2]| i[1] * n1 + i[0] + 1;
         let mut out = Vec::new();
         match x.kind {
             PatternKind::Linear => {
-                let dir = |d: &crate::pattern::LinearDirection| -> Result<Vector3<f64>, String> {
+                // Each direction's unit vector and its instances' positions along it (mm).
+                let dir = |d: &crate::pattern::LinearDirection| -> Result<(Vector3<f64>, Vec<f64>), String> {
                     let r = d.direction.ok_or("Select a direction")?;
                     let u = self.direction(before, state, &r)?.into_inner();
-                    Ok(if d.flip { -u } else { u } * d.distance)
+                    let u = if d.flip { -u } else { u };
+                    let up_to = match &d.spacing {
+                        crate::pattern::Spacing::UpTo { reference: r, .. } => {
+                            let r = r.as_ref().ok_or("Select the Up to reference")?;
+                            Some(self.pattern_up_to(before, state, r, reference, u)?)
+                        }
+                        _ => None,
+                    };
+                    Ok((u, d.positions(up_to)))
                 };
-                let d1 = dir(&x.first)?;
-                let d2 = if x.second_on {
+                let (u1, p1) = dir(&x.first)?;
+                let (u2, p2) = if x.second_on {
                     dir(&x.second)?
                 } else {
-                    Vector3::zeros()
+                    (Vector3::zeros(), vec![0.0])
                 };
-                for (i, o) in grid.into_iter().skip(1) {
+                for (i, _) in grid.into_iter().skip(1) {
+                    let a = p1.get(i[0] as usize).copied().unwrap_or(0.0);
+                    let b = p2.get(i[1] as usize).copied().unwrap_or(0.0);
                     out.push(Instance {
                         index: i,
                         number: number(i),
-                        motion: Motion::translation(d1 * o[0] + d2 * o[1]),
+                        motion: Motion::translation(u1 * a + u2 * b),
                         scale: 1.0,
                         about: None,
                     });
@@ -513,22 +524,31 @@ impl Rebuilder {
                 let total: f64 = path.iter().map(Seg::len).sum();
                 let closed = (path[0].start() - path.last().expect("one").end()).norm() < 1e-6;
                 let n = f64::from(x.first.count.max(1));
-                let spacing = if x.equal_spacing {
-                    if closed {
+                // #815: the seed `start` along the path; Total distance spreads the instances
+                // over that length from it.
+                let start = x.curve_start.map_or(0.0, |c| c.at(total));
+                if !(-1e-9..=total + 1e-4).contains(&start) {
+                    return Err("The start is past the end of the path".into());
+                }
+                let start = start.clamp(0.0, total);
+                let spacing = if let Some(t) = x.curve_total {
+                    if n > 1.0 { t / (n - 1.0) } else { 0.0 }
+                } else if x.equal_spacing {
+                    if closed && x.curve_start.is_none() {
                         total / n
                     } else if n > 1.0 {
-                        total / (n - 1.0)
+                        (total - start) / (n - 1.0)
                     } else {
                         0.0
                     }
                 } else {
                     x.first.distance
                 };
-                let (p0, t0) = path_at(&path, 0.0);
+                let (p0, t0) = path_at(&path, start);
                 let normal = path_plane(&path);
                 for (i, o) in grid.into_iter().skip(1) {
                     // (An instance a hair past the end, a distance typed rounded, is at the end.)
-                    let s = spacing * o[0];
+                    let s = start + spacing * o[0];
                     if s < -1e-9 || s > total + 1e-4 {
                         return Err("Instances run past the end of the path; reduce the count or the distance".into());
                     }
@@ -634,15 +654,41 @@ impl Rebuilder {
         }
         let reference = self.seed_reference(state, x.pattern_type, &x.parts, &x.features, &x.faces);
         let all = self.pattern_instances(before, x, state, reference)?;
-        let dots: Vec<InstanceDot> = all
+        let mut dots: Vec<InstanceDot> = all
             .iter()
             .map(|i| InstanceDot {
                 index: i.index,
                 at: arr(i.motion.point(&Point3::from(reference)).coords),
                 skipped: x.is_skipped(i.index[0], i.index[1]),
                 motion: pose_of(&i.motion),
+                member: None,
             })
             .collect();
+        // #815: a dot per opening of each copied multi-hole feature.
+        if x.pattern_type == PatternType::Feature {
+            for f in before.iter().filter(|f| x.features.contains(&f.id)) {
+                let FeatureKind::Hole(h) = &f.kind else {
+                    continue;
+                };
+                let Ok(places) = super::applied::hole_points(before, h) else {
+                    continue;
+                };
+                if places.len() < 2 {
+                    continue;
+                }
+                for i in &all {
+                    for (key, p, _) in &places {
+                        dots.push(InstanceDot {
+                            index: i.index,
+                            at: arr(i.motion.point(p).coords),
+                            skipped: x.is_member_skipped(i.index, f.id, *key),
+                            motion: pose_of(&i.motion),
+                            member: Some((f.id, *key)),
+                        });
+                    }
+                }
+            }
+        }
         let make: Vec<Instance> = all
             .into_iter()
             .filter(|i| !x.is_skipped(i.index[0], i.index[1]))
@@ -676,8 +722,13 @@ impl Rebuilder {
                     "A scaled pattern copies what the features made: turn off Reapply features"
                         .into(),
                 ),
-                PatternType::Feature if x.reapply => {
-                    self.reapply(before, id, &x.features, &make, state)
+                // (A skipped opening is left out of a regenerated copy.)
+                PatternType::Feature
+                    if x.reapply || (x.skip_on && !x.skipped_members.is_empty()) =>
+                {
+                    self.reapply(before, id, &x.features, &make, state, &|i, f| {
+                        x.members_skipped(i, f)
+                    })
                 }
                 PatternType::Feature => {
                     self.copy_feature_effect(before, id, &x.features, &make, x.open_ends, state)
@@ -734,7 +785,7 @@ impl Rebuilder {
         match x.mirror_type {
             PatternType::Part => self.copy_parts(id, &x.parts, &make, &merge, state),
             PatternType::Feature if x.reapply => {
-                self.reapply(before, id, &x.features, &make, state)
+                self.reapply(before, id, &x.features, &make, state, &|_, _| Vec::new())
             }
             PatternType::Feature => {
                 self.copy_feature_effect(before, id, &x.features, &make, OpenEnds::AsSeed, state)
@@ -1898,6 +1949,7 @@ impl Rebuilder {
         seeds: &[FeatureId],
         make: &[Instance],
         state: &Arc<State>,
+        skip_members: &dyn Fn([u32; 2], FeatureId) -> Vec<u64>,
     ) -> Result<Output, String> {
         let feats: Vec<Feature> = before
             .iter()
@@ -1942,13 +1994,23 @@ impl Rebuilder {
                 })
                 .collect();
             for f in &feats {
-                let fk = match remap_feature(f, &ops, &inst.motion) {
+                let mut fk = match remap_feature(f, &ops, &inst.motion) {
                     Ok(x) => x,
                     Err(e) => {
                         failure = Some(e);
                         break 'instances;
                     }
                 };
+                let skip = skip_members(inst.index, f.id);
+                if !skip.is_empty()
+                    && let FeatureKind::Hole(h) = &fk.kind
+                {
+                    let h = super::applied::hole_without(&moved, h, &skip);
+                    if h.points.is_empty() && h.connectors.is_empty() {
+                        continue;
+                    }
+                    fk.kind = FeatureKind::Hole(h);
+                }
                 let out = self.compute(&moved, &fk, &cur);
                 made.extend(out.owned.iter().copied());
                 if let Some(e) = out.error {

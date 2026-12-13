@@ -174,6 +174,136 @@ pub struct LinearDirection {
     /// Spread about the seed (PS23.2).
     #[serde(default)]
     pub centered: bool,
+    /// What fixes the instances along the direction (#815); `distance` and `count` as typed
+    /// are what [`Spacing::CountAndDistance`] uses.
+    #[serde(default, skip_serializing_if = "Spacing::is_default")]
+    pub spacing: Spacing,
+}
+
+/// Where a curve pattern's seed sits along its path (#815).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum CurveStart {
+    /// mm from the path's start.
+    Length(f64),
+    /// A fraction (0 to 1) of the path's length, kept when the path changes.
+    Fraction(f64),
+}
+
+impl CurveStart {
+    /// mm along a path `total` long.
+    pub fn at(self, total: f64) -> f64 {
+        match self {
+            CurveStart::Length(l) => l,
+            CurveStart::Fraction(f) => f * total,
+        }
+    }
+}
+
+/// How a linear direction's instances are spread (#815).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)]
+pub enum Spacing {
+    /// `count` instances `distance` apart.
+    #[default]
+    CountAndDistance,
+    /// `count` instances over `extent` (mm, first to last; Centered: the whole width).
+    CountAndExtent { extent: f64 },
+    /// As many `distance` apart as fit in `extent`; `copy_at_end` adds one exactly at its end
+    /// when the distance doesn't divide it (at each end, Centered).
+    DistanceAndExtent { extent: f64, copy_at_end: bool },
+    /// `count` instances with these gaps (mm) in turn, repeated from the first.
+    CountAndList { gaps: Vec<f64> },
+    /// `count` instances, the last `offset` (mm) short of `reference` (a straight edge, a flat
+    /// face, a plane or a mate connector), measured back toward the seed.
+    UpTo {
+        /// None until one is picked.
+        reference: Option<DirectionRef>,
+        #[serde(default)]
+        offset: f64,
+    },
+}
+
+impl Spacing {
+    pub fn is_default(&self) -> bool {
+        *self == Spacing::CountAndDistance
+    }
+}
+
+impl LinearDirection {
+    /// How many instances it makes, the seed included.
+    pub fn instance_count(&self) -> u32 {
+        match &self.spacing {
+            Spacing::DistanceAndExtent {
+                extent,
+                copy_at_end,
+            } => {
+                let half = if self.centered { extent / 2.0 } else { *extent };
+                let d = self.distance.abs();
+                if !(d > 1e-9 && half.is_finite() && half >= 0.0) {
+                    return 1;
+                }
+                let m = ((half + 1e-9) / d).floor().min(10_000.0) as u32;
+                let short = *copy_at_end && (half - f64::from(m) * d) > 1e-6;
+                let side = m + u32::from(short);
+                if self.centered {
+                    2 * side + 1
+                } else {
+                    side + 1
+                }
+            }
+            _ => self.count.max(1),
+        }
+    }
+
+    /// The instances' positions along the direction (mm, the seed at 0), in grid order: `i`
+    /// counts from the first instance, so Centered puts the seed in the middle. `up_to` is the
+    /// distance from the seed to [`Spacing::UpTo`]'s reference along the direction.
+    pub fn positions(&self, up_to: Option<f64>) -> Vec<f64> {
+        let n = self.instance_count();
+        let gap = |k: u32| -> f64 {
+            match &self.spacing {
+                Spacing::CountAndDistance => self.distance * f64::from(k),
+                Spacing::CountAndExtent { extent } => {
+                    if n > 1 {
+                        extent / f64::from(n - 1) * f64::from(k)
+                    } else {
+                        0.0
+                    }
+                }
+                Spacing::DistanceAndExtent { extent, .. } => {
+                    let half = if self.centered { extent / 2.0 } else { *extent };
+                    (self.distance.abs() * f64::from(k)).min(half)
+                }
+                Spacing::CountAndList { gaps } => {
+                    if gaps.is_empty() {
+                        return self.distance * f64::from(k);
+                    }
+                    (0..k as usize).map(|i| gaps[i % gaps.len()]).sum()
+                }
+                Spacing::UpTo { offset, .. } => {
+                    let l = up_to.unwrap_or(0.0);
+                    // The last instance `offset` back toward the seed.
+                    let last = l - offset * l.signum();
+                    if n > 1 {
+                        last / f64::from(n - 1) * f64::from(k)
+                    } else {
+                        0.0
+                    }
+                }
+            }
+        };
+        let centered = self.centered && !matches!(self.spacing, Spacing::UpTo { .. });
+        let shift = if centered { (n - 1) / 2 } else { 0 };
+        (0..n)
+            .map(|i| {
+                if i >= shift {
+                    gap(i - shift)
+                } else {
+                    -gap(shift - i)
+                }
+            })
+            .collect()
+    }
 }
 
 impl Default for LinearDirection {
@@ -186,6 +316,7 @@ impl Default for LinearDirection {
             count_expr: String::new(),
             flip: false,
             centered: false,
+            spacing: Spacing::CountAndDistance,
         }
     }
 }
@@ -227,6 +358,13 @@ pub struct PatternFeature {
     pub path: Vec<PathRef>,
     #[serde(default = "yes")]
     pub tangent_to_curve: bool,
+    /// Curve: how far along the path the seed sits (#815); the path's start when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve_start: Option<CurveStart>,
+    /// Curve: the length along the path from the first instance to the last (#815), over the
+    /// distance or Equal spacing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve_total: Option<f64>,
     /// Circular and Curve: the instances fill the angle or the path evenly (PS24.2, PS25.2).
     #[serde(default = "yes")]
     pub equal_spacing: bool,
@@ -241,6 +379,9 @@ pub struct PatternFeature {
     pub skip_on: bool,
     #[serde(default)]
     pub skipped: Vec<[u32; 2]>,
+    /// Skip instances: single openings of a copied multi-hole feature left out (#815).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_members: Vec<SkippedMember>,
     /// Part pattern: New, Add, Remove, Intersect, and the merge scope (PS22.6). The parts are
     /// used along with their copies: Add joins both to the merge scope's parts they touch;
     /// Remove and Intersect use both as tools on them, and the parts are gone afterwards (as a
@@ -285,11 +426,14 @@ impl Default for PatternFeature {
             angle_expr: full_turn_expr(),
             path: Vec::new(),
             tangent_to_curve: true,
+            curve_start: None,
+            curve_total: None,
             equal_spacing: true,
             reapply: false,
             open_ends: OpenEnds::AsSeed,
             skip_on: false,
             skipped: Vec::new(),
+            skipped_members: Vec::new(),
             op: BooleanOp::New,
             merge_all: false,
             merge_scope: Vec::new(),
@@ -343,6 +487,18 @@ impl PatternFeature {
                 if self.second_on && self.second.direction.is_none() {
                     return Some("Select a second direction");
                 }
+                let no_up_to = |d: &LinearDirection| {
+                    matches!(
+                        d.spacing,
+                        Spacing::UpTo {
+                            reference: None,
+                            ..
+                        }
+                    )
+                };
+                if no_up_to(&self.first) || (self.second_on && no_up_to(&self.second)) {
+                    return Some("Select the Up to reference");
+                }
             }
             PatternKind::Circular => {
                 if self.axis.is_none() {
@@ -377,6 +533,28 @@ impl PatternFeature {
         None
     }
 
+    /// Whether the opening `member` of the seed feature `feature` is left out of instance
+    /// `index`.
+    pub fn is_member_skipped(&self, index: [u32; 2], feature: FeatureId, member: u64) -> bool {
+        self.skip_on
+            && self
+                .skipped_members
+                .iter()
+                .any(|m| m.index == index && m.feature == feature && m.member == member)
+    }
+
+    /// The openings left out of instance `index`'s copy of `feature`.
+    pub fn members_skipped(&self, index: [u32; 2], feature: FeatureId) -> Vec<u64> {
+        if !self.skip_on {
+            return Vec::new();
+        }
+        self.skipped_members
+            .iter()
+            .filter(|m| m.index == index && m.feature == feature)
+            .map(|m| m.member)
+            .collect()
+    }
+
     /// Whether instance `(i, j)` is left out.
     pub fn is_skipped(&self, i: u32, j: u32) -> bool {
         self.skip_on && self.skipped.contains(&[i, j])
@@ -388,8 +566,13 @@ impl PatternFeature {
     pub fn grid(&self) -> Vec<([u32; 2], [f64; 2])> {
         // Centered: the seed in the middle (with an even count, one more on the far side).
         let axis_offsets = |d: &LinearDirection| -> Vec<f64> {
-            let n = d.count.max(1);
-            let shift = if d.centered { (n - 1) / 2 } else { 0 };
+            let n = if self.kind == PatternKind::Linear {
+                d.instance_count()
+            } else {
+                d.count.max(1)
+            };
+            let centered = d.centered && !matches!(d.spacing, Spacing::UpTo { .. });
+            let shift = if centered { (n - 1) / 2 } else { 0 };
             (0..n).map(|i| f64::from(i) - f64::from(shift)).collect()
         };
         let a = axis_offsets(&self.first);
@@ -421,11 +604,20 @@ impl PatternFeature {
         let Some(k) = &self.scale else {
             return vec![1.0; grid.len()];
         };
-        let width = self.first.count.max(1);
+        let width = self.first_count();
         let total = grid.len() as u32;
         grid.iter()
             .map(|([i, j], _)| k.factor_of(j * width + i, total))
             .collect()
+    }
+
+    /// The instances along the first direction (or round the axis, or along the path).
+    pub fn first_count(&self) -> u32 {
+        if self.kind == PatternKind::Linear {
+            self.first.instance_count()
+        } else {
+            self.first.count.max(1)
+        }
     }
 
     /// The step of a circular pattern (degrees): with Equal spacing the angle is shared out
@@ -533,6 +725,16 @@ impl MirrorFeature {
     }
 }
 
+/// One opening of a copied multi-hole feature left out (#815): the instance, the seed feature
+/// and the opening, by its point's stable key (it follows the point when the list is
+/// reordered).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedMember {
+    pub index: [u32; 2],
+    pub feature: FeatureId,
+    pub member: u64,
+}
+
 /// Where each instance of a pattern is shown for Skip instances (PS22.5): its grid index,
 /// where its dot goes, and whether it is skipped.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -543,6 +745,10 @@ pub struct InstanceDot {
     /// The rigid motion from the seeds' place to this instance's (Part Studio coordinates).
     #[serde(default)]
     pub motion: crate::assembly::Pose,
+    /// A dot of one opening of a copied multi-hole feature (#815): the seed feature and the
+    /// opening's key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<(FeatureId, u64)>,
 }
 
 /// A skipped instance as the dialog lists it: "(2, 0)".

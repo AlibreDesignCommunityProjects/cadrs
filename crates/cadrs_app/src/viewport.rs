@@ -608,6 +608,9 @@ pub enum Pick {
     Assembly,
     /// An instance of the pattern being edited, by grid index: its Skip dot (P3.8, PS22.5).
     Instance(FeatureId, u32, u32),
+    /// One opening of a pattern's copied multi-hole feature, by its place in the pattern's dot
+    /// list: skipped on its own (#815).
+    Member(FeatureId, u32),
 }
 
 impl Pick {

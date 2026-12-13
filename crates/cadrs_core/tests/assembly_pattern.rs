@@ -47,6 +47,7 @@ fn new_pattern(
         distance,
         equal_spacing: false,
         copies: Vec::new(),
+        skipped: Vec::new(),
         source: None,
     }
 }
@@ -299,6 +300,35 @@ fn deleting_copies_seeds_and_the_feature() {
         p.copies.iter().map(|c| c.step).collect::<Vec<_>>(),
         vec![1, 3]
     );
+    assert_eq!(p.skipped, vec![(fl::SCREW, 2)], "a skipped place");
+    // Planned again (an Edit…), the place stays empty; un-skipped, it is filled.
+    let steps = |p: &AssemblyPattern| p.copies.iter().map(|c| c.step).collect::<Vec<_>>();
+    let solids = fl::solids(&doc);
+    let flat0 = solver_model(&doc, &asm);
+    let (q, _) = pattern::plan(
+        &asm,
+        &flat0,
+        &solids,
+        p.clone(),
+        &p.copies,
+        |_, _| InstanceId::new(),
+        FEATURE,
+    )
+    .unwrap();
+    assert_eq!(steps(&q), vec![1, 3]);
+    let mut r = p.clone();
+    r.skipped.clear();
+    let (q, _) = pattern::plan(
+        &asm,
+        &flat0,
+        &solids,
+        r,
+        &p.copies,
+        |_, _| InstanceId::new(),
+        FEATURE,
+    )
+    .unwrap();
+    assert_eq!(steps(&q), vec![1, 2, 3]);
     let flat = solver_model(&doc, &asm);
     let expanded = assembly::resolve_local_connectors(&flat, &fl::solids(&doc));
     assert_eq!(

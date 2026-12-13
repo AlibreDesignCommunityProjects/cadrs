@@ -310,6 +310,13 @@ impl Command for DeleteInstances {
             }
             MateKind::Pattern(p) => {
                 p.seeds.retain(|i| !gone.contains(i));
+                p.skipped.retain(|(s, _)| !gone.contains(s));
+                // A copy deleted on its own is a skipped place.
+                for c in &p.copies {
+                    if gone.contains(&c.instance) && !gone.contains(&c.seed) {
+                        p.skipped.push((c.seed, c.step));
+                    }
+                }
                 p.copies
                     .retain(|c| !gone.contains(&c.instance) && !gone.contains(&c.seed));
                 !p.seeds.is_empty()

@@ -17,7 +17,8 @@ use cadrs_core::document::{
 use cadrs_core::hole::{HoleEnd, HoleSpec, HoleStart, Length};
 use cadrs_core::mate::{ConnectorOrigin, ConnectorRef, MateConnectorFeature};
 use cadrs_core::pattern::{
-    MirrorFeature, MirrorPlane, OpenEnds, PatternFeature, PatternKind, PatternType,
+    CurveStart, MirrorFeature, MirrorPlane, OpenEnds, PatternFeature, PatternKind, PatternType,
+    SkippedMember, Spacing,
 };
 use cadrs_core::rebuild::{self, Build};
 use cadrs_core::{Appearance, ElementId, Feature, FeatureId, History, Part, PartId, samples};
@@ -1385,4 +1386,256 @@ fn part_mirror_removes_the_part_and_its_image() {
         1e-6,
     );
     close(parts[0].mass.unwrap().center_of_mass.x, 0.0, 1e-9);
+}
+
+/// The centres along X of the parts, sorted.
+fn centres_x(d: &Doc) -> Vec<f64> {
+    let mut xs: Vec<f64> = d
+        .parts()
+        .iter()
+        .map(|p| p.mass.unwrap().center_of_mass.x)
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    xs
+}
+
+#[track_caller]
+fn all_close(got: &[f64], want: &[f64]) {
+    assert_eq!(got.len(), want.len(), "got {got:?}, expected {want:?}");
+    for (g, w) in got.iter().zip(want) {
+        close(*g, *w, 1e-6);
+    }
+}
+
+#[test]
+fn linear_pattern_spacing_types() {
+    // #815, a 10 mm cube (centre x = 5) along X. Gap list 20; 30; 40 with 5 instances: at 0,
+    // 20, 50, 90 and 110 (the list repeats).
+    let mut d = Doc::new();
+    d.block(0.0, 0.0, 10.0, 10.0, 10.0);
+    let seed = d.parts()[0].id;
+    let mut p = PatternFeature::new(PatternKind::Linear);
+    p.parts = vec![seed];
+    p.first.direction = Some(DirectionRef::PlaneNormal(PlaneRef::Right));
+    p.first.distance = 15.0;
+    p.first.count = 5;
+    p.first.spacing = Spacing::CountAndList {
+        gaps: vec![20.0, 30.0, 40.0],
+    };
+    let pat = d.add("Linear pattern", FeatureKind::Pattern(p.clone()));
+    all_close(&centres_x(&d), &[5.0, 25.0, 55.0, 95.0, 115.0]);
+    // Count and extent: 5 over 100 mm, 25 apart.
+    p.first.spacing = Spacing::CountAndExtent { extent: 100.0 };
+    d.set(pat, FeatureKind::Pattern(p.clone()));
+    all_close(&centres_x(&d), &[5.0, 30.0, 55.0, 80.0, 105.0]);
+    // Spacing and extent: 15 apart in 80 mm fits 6 (0..75); Copy at end adds one at 80.
+    p.first.spacing = Spacing::DistanceAndExtent {
+        extent: 80.0,
+        copy_at_end: false,
+    };
+    d.set(pat, FeatureKind::Pattern(p.clone()));
+    all_close(&centres_x(&d), &[5.0, 20.0, 35.0, 50.0, 65.0, 80.0]);
+    p.first.spacing = Spacing::DistanceAndExtent {
+        extent: 80.0,
+        copy_at_end: true,
+    };
+    d.set(pat, FeatureKind::Pattern(p.clone()));
+    all_close(&centres_x(&d), &[5.0, 20.0, 35.0, 50.0, 65.0, 80.0, 85.0]);
+    // Centered over 80 mm: 40 to each side, 15 apart, with a copy at each end.
+    let mut c = p.first.clone();
+    c.centered = true;
+    all_close(
+        &c.positions(None),
+        &[-40.0, -30.0, -15.0, 0.0, 15.0, 30.0, 40.0],
+    );
+}
+
+#[test]
+fn linear_pattern_up_to_a_reference() {
+    // #815: up to a sketch line at x = 200, 15 short of it, 7 instances: the last cube's centre
+    // at x = 185 (180 from the seed's), 30 apart. Up to ignores Centered.
+    let mut d = Doc::new();
+    d.block(0.0, 0.0, 10.0, 10.0, 10.0);
+    let seed = d.parts()[0].id;
+    let wall = d.sketch(
+        PlaneRef::Top,
+        vec![SketchOp::AddPolyline {
+            points: vec![Vec2::new(200.0, -50.0), Vec2::new(200.0, 50.0)],
+            closed: false,
+            construction: true,
+            label: "Add line",
+        }],
+    );
+    let curve =
+        d.d.element(d.el)
+            .unwrap()
+            .feature(wall)
+            .unwrap()
+            .sketch()
+            .unwrap()
+            .geometry
+            .curves
+            .keys()
+            .next()
+            .unwrap();
+    let mut p = PatternFeature::new(PatternKind::Linear);
+    p.parts = vec![seed];
+    p.first.direction = Some(DirectionRef::PlaneNormal(PlaneRef::Right));
+    p.first.count = 7;
+    p.first.centered = true;
+    p.first.spacing = Spacing::UpTo {
+        reference: Some(DirectionRef::SketchLine {
+            sketch: wall,
+            curve,
+        }),
+        offset: 15.0,
+    };
+    d.add("Linear pattern", FeatureKind::Pattern(p));
+    all_close(
+        &centres_x(&d),
+        &[5.0, 35.0, 65.0, 95.0, 125.0, 155.0, 185.0],
+    );
+}
+
+#[test]
+fn curve_pattern_start_and_total_distance() {
+    // #815, the quarter circle R50 of `curve_pattern_along_an_arc` (25π long). Total distance
+    // 12.5π (45°) over 3: copies at 22.5° and 45°.
+    let mut d = Doc::new();
+    d.block(45.0, -5.0, 55.0, 5.0, 10.0);
+    let seed = d.parts()[0].id;
+    let path = d.sketch(
+        PlaneRef::Top,
+        vec![SketchOp::AddArc {
+            center: Vec2::new(0.0, 0.0),
+            start: Vec2::new(50.0, 0.0),
+            end: Vec2::new(0.0, 50.0),
+            construction: false,
+        }],
+    );
+    let curve =
+        d.d.element(d.el)
+            .unwrap()
+            .feature(path)
+            .unwrap()
+            .sketch()
+            .unwrap()
+            .geometry
+            .curves
+            .keys()
+            .next()
+            .unwrap();
+    let mut p = PatternFeature::new(PatternKind::Curve);
+    p.parts = vec![seed];
+    p.path = vec![PathRef::SketchCurve {
+        sketch: path,
+        curve,
+    }];
+    p.first.count = 3;
+    p.curve_total = Some(12.5 * PI);
+    let pat = d.add("Curve pattern", FeatureKind::Pattern(p.clone()));
+    let on = |d: &Doc, deg: f64| {
+        let a = deg.to_radians();
+        d.parts().iter().any(|q| {
+            let c = q.mass.unwrap().center_of_mass;
+            (c.x - 50.0 * a.cos()).abs() < 1e-6 && (c.y - 50.0 * a.sin()).abs() < 1e-6
+        })
+    };
+    assert_eq!(d.parts().len(), 3);
+    assert!(on(&d, 22.5) && on(&d, 45.0));
+    // Start halfway (the seed taken as sitting at 45°), 2 with Equal spacing: the copy at the
+    // path's end, 45° on.
+    p.curve_total = None;
+    p.curve_start = Some(CurveStart::Fraction(0.5));
+    p.first.count = 2;
+    d.set(pat, FeatureKind::Pattern(p.clone()));
+    assert_eq!(d.parts().len(), 2);
+    assert!(on(&d, 45.0));
+    // A start past the path's end fails.
+    p.curve_start = Some(CurveStart::Length(100.0));
+    d.set(pat, FeatureKind::Pattern(p));
+    assert!(!d.build().errors.is_empty());
+}
+
+#[test]
+fn feature_pattern_skips_one_opening() {
+    // #815: a blind Ø10 × 12 hole at two points (−30, 0) and (−30, 20) of the 100 × 100 × 20
+    // plate, ×2 at 40 mm along X; leaving one opening out of the copy removes 3 holes.
+    let mut d = Doc::new();
+    d.block(-50.0, -50.0, 50.0, 50.0, 20.0);
+    let s = d.sketch(
+        PlaneRef::Top,
+        vec![
+            SketchOp::AddPoint {
+                pos: Vec2::new(-30.0, 0.0),
+            },
+            SketchOp::AddPoint {
+                pos: Vec2::new(-30.0, 20.0),
+            },
+        ],
+    );
+    let points: Vec<HolePoint> =
+        d.d.element(d.el)
+            .unwrap()
+            .feature(s)
+            .unwrap()
+            .sketch()
+            .unwrap()
+            .geometry
+            .points
+            .keys()
+            .map(|point| HolePoint { sketch: s, point })
+            .collect();
+    assert_eq!(points.len(), 2);
+    let hole = d.add(
+        "Hole",
+        FeatureKind::Hole(HoleFeature {
+            points,
+            spec: blind(10.0, 12.0),
+            flip: true,
+            ..HoleFeature::default()
+        }),
+    );
+    let v = blind_volume(10.0, 12.0);
+    let plate = 200_000.0;
+    close(d.volume(), plate - 2.0 * v, 1e-6);
+    let mut p = PatternFeature::new(PatternKind::Linear);
+    p.pattern_type = PatternType::Feature;
+    p.features = vec![hole];
+    p.first.direction = Some(DirectionRef::PlaneNormal(PlaneRef::Right));
+    p.first.distance = 40.0;
+    p.first.count = 2;
+    let pat = d.add("Linear pattern", FeatureKind::Pattern(p.clone()));
+    close(d.volume(), plate - 4.0 * v, 1e-6);
+    // One dot per instance and one per opening of each copy.
+    let dots = d.build().dots.get(&pat).cloned().unwrap();
+    let members: Vec<_> = dots.iter().filter(|x| x.member.is_some()).collect();
+    assert_eq!(members.len(), 2);
+    let (feature, member) = members[0].member.unwrap();
+    assert_eq!(feature, hole);
+    close(members[0].at[0], 10.0, 1e-9);
+    p.skip_on = true;
+    p.skipped_members = vec![SkippedMember {
+        index: [1, 0],
+        feature,
+        member,
+    }];
+    d.set(pat, FeatureKind::Pattern(p.clone()));
+    close(d.volume(), plate - 3.0 * v, 1e-6);
+    let dots = d.build().dots.get(&pat).cloned().unwrap();
+    assert_eq!(
+        dots.iter()
+            .filter(|x| x.member.is_some() && x.skipped)
+            .count(),
+        1
+    );
+    // Both openings left out: the copy is gone.
+    let other = members[1].member.unwrap().1;
+    p.skipped_members.push(SkippedMember {
+        index: [1, 0],
+        feature,
+        member: other,
+    });
+    d.set(pat, FeatureKind::Pattern(p));
+    close(d.volume(), plate - 2.0 * v, 1e-6);
 }

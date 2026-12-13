@@ -1163,15 +1163,38 @@ impl Rebuilder {
 /// A hole's place: its key, where it is, and the sketch plane's normal there.
 pub(super) type HolePlace = (u64, Point3<f64>, Unit<Vector3<f64>>);
 
-pub(super) fn hole_points(before: &[Feature], h: &HoleFeature) -> Result<Vec<HolePlace>, String> {
+/// The stable key of the hole at the sketch point `p` of `sketch`.
+pub(super) fn hole_point_key(sketch: FeatureId, p: cadrs_sketch::PointId) -> u64 {
     use slotmap::Key;
+    let mut bytes = sketch.0.as_bytes().to_vec();
+    bytes.extend_from_slice(&p.data().as_ffi().to_le_bytes());
+    naming::stable_hash(&bytes)
+}
+
+/// The hole `h` without its openings `skip` (by key): its whole sketches listed as their points,
+/// so one of them can be left out.
+pub(super) fn hole_without(before: &[Feature], h: &HoleFeature, skip: &[u64]) -> HoleFeature {
+    let mut out = h.clone();
+    for s in &h.sketches {
+        if let Some(sk) = before.iter().find(|f| f.id == *s).and_then(|f| f.sketch()) {
+            for p in crate::hole::hole_vertices(&sk.geometry) {
+                out.points.push(crate::applied::HolePoint {
+                    sketch: *s,
+                    point: p,
+                });
+            }
+        }
+    }
+    out.sketches.clear();
+    out.points
+        .retain(|p| !skip.contains(&hole_point_key(p.sketch, p.point)));
+    out
+}
+
+pub(super) fn hole_points(before: &[Feature], h: &HoleFeature) -> Result<Vec<HolePlace>, String> {
     let mut out = Vec::new();
     let mut lost = 0;
-    let key = |sketch: FeatureId, p: cadrs_sketch::PointId| {
-        let mut bytes = sketch.0.as_bytes().to_vec();
-        bytes.extend_from_slice(&p.data().as_ffi().to_le_bytes());
-        naming::stable_hash(&bytes)
-    };
+    let key = hole_point_key;
     let add = |sketch: FeatureId, p: cadrs_sketch::PointId, out: &mut Vec<_>| -> bool {
         let Some(sk) = before
             .iter()

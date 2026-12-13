@@ -3473,6 +3473,10 @@ fn get_selection(world: &mut World) -> Result<Value, String> {
                 "kind": "pattern_instance", "feature": feature_name(f), "feature_id": f,
                 "index": [i, j], "stale": feature_name(f).is_none(),
             })),
+            Pick::Member(f, k) => Some(json!({
+                "kind": "pattern_member", "feature": feature_name(f), "feature_id": f,
+                "dot": k, "stale": feature_name(f).is_none(),
+            })),
             Pick::Face(..) | Pick::Edge(..) | Pick::Vertex(..) | Pick::Part(_) => None,
         })
         .collect();

@@ -631,7 +631,7 @@ fn pick_points(world: &World, pick: Pick) -> Vec<Vec3> {
             pts
         }
         Pick::Origin | Pick::OriginAxis(_) => vec![Vec3::ZERO],
-        Pick::Assembly | Pick::Instance(..) => cache.shown_points(),
+        Pick::Assembly | Pick::Instance(..) | Pick::Member(..) => cache.shown_points(),
     }
 }
 

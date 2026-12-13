@@ -5116,6 +5116,74 @@ mod kernel_ops {
             Ok(Unit::new_normalize(v))
         }
 
+        /// How far along the unit direction `u` from `from` a pattern's Up to reference is: to
+        /// a flat face's or a plane's plane; to the point of a straight edge, a sketch line or
+        /// a mate connector, projected on the direction (#815).
+        pub(super) fn pattern_up_to(
+            &self,
+            before: &[Feature],
+            state: &State,
+            d: &DirectionRef,
+            from: Vector3<f64>,
+            u: Vector3<f64>,
+        ) -> Result<f64, String> {
+            let lost = || "The pattern's Up to reference no longer exists".to_string();
+            let (o, n): ([f64; 3], Option<[f64; 3]>) = match d {
+                DirectionRef::Edge(r) => {
+                    let part = state.part(r.part).ok_or_else(lost)?;
+                    let edge = part.part.solid.edge(&r.edge).ok_or_else(lost)?;
+                    (edge.midpoint(), None)
+                }
+                DirectionRef::SketchLine { sketch, curve } => {
+                    let sk = before
+                        .iter()
+                        .find(|f| f.id == *sketch)
+                        .and_then(|f| f.sketch())
+                        .ok_or_else(lost)?;
+                    let frame = sk.plane.ok_or_else(lost)?.frame();
+                    let CurveKind::Line { a, b } =
+                        sk.geometry.curves.get(*curve).ok_or_else(lost)?.kind
+                    else {
+                        return Err(lost());
+                    };
+                    let (a, b) = (
+                        frame.to_world(sk.geometry.pos(a)),
+                        frame.to_world(sk.geometry.pos(b)),
+                    );
+                    (
+                        [
+                            (a[0] + b[0]) / 2.0,
+                            (a[1] + b[1]) / 2.0,
+                            (a[2] + b[2]) / 2.0,
+                        ],
+                        None,
+                    )
+                }
+                DirectionRef::FaceNormal(f) => {
+                    let part = state.part(f.part).ok_or_else(lost)?;
+                    let fr = face_frame(part, f).ok_or_else(lost)?;
+                    (fr.origin, Some(fr.normal()))
+                }
+                DirectionRef::PlaneNormal(p) => {
+                    let fr = plane_of(state, p).ok_or_else(lost)?;
+                    (fr.origin, Some(fr.normal()))
+                }
+                DirectionRef::Connector(c) => (connector_frame(before, state, c)?.origin, None),
+            };
+            let w = Vector3::from(o) - from;
+            match n {
+                Some(n) => {
+                    let n = Vector3::from(n);
+                    let un = u.dot(&n);
+                    if un.abs() < 1e-9 {
+                        return Err("The Up to reference is parallel to the direction".into());
+                    }
+                    Ok(w.dot(&n) / un)
+                }
+                None => Ok(w.dot(&u)),
+            }
+        }
+
         /// A revolve (P3.4, PS7): the regions (or, for surface and thin revolves of whole
         /// sketches, the curves) turned about the axis, then combined with the parts like an
         /// extrude.

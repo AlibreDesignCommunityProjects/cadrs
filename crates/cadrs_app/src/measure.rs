@@ -155,7 +155,7 @@ pub fn entity_of(pick: Pick, cache: &PartCache) -> Option<Measured> {
             let s = cache.sketch_curves.iter().find(|s| s.sketch == f)?;
             Measured::point(s.points.iter().find(|(id, _)| *id == p)?.1)
         }
-        Pick::Region(..) | Pick::Assembly | Pick::Instance(..) => return None,
+        Pick::Region(..) | Pick::Assembly | Pick::Instance(..) | Pick::Member(..) => return None,
     })
 }
 

@@ -1189,6 +1189,11 @@ fn insert_item(world: &mut World, item: &Item, pose: Pose) {
         };
         let mut instance = instance;
         instance.configuration = crate::configuration_ui::insert_configuration(world, src);
+        // The first instance of a studio is its ground.
+        instance.fixed = world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.doc.element(element)?.assembly_model())
+            .is_none_or(|m| !m.instances.iter().any(|i| !i.own));
         if super::run(world, &InsertInstance { element, instance })
             && let Some(mut s) = world.get_resource_mut::<InsertSession>()
         {

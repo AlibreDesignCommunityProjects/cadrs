@@ -6,11 +6,14 @@
 //!   face, a circular edge, a default plane or an Origin axis; **Part pattern** (pattern
 //!   driven): a face of a part made by a Part Studio pattern (or by the feature it copies).
 //! - Count, distance or angle, Equal spacing, Opposite direction.
+//! - **Instances to skip**: a copy (or its preview) clicked while this field is active leaves its
+//!   place empty; its × in the list fills it again.
 //! - The copies are previewed translucent; ✓ adds the feature with its copies as one undo step
 //!   ([`cadrs_core::assembly::pattern::SetPattern`]).
 //!
 //! Names: `asm-pattern-dialog`, `asm-pattern-seeds`, `asm-pattern-direction`,
-//! `asm-pattern-count`, `asm-pattern-distance`, `asm-pattern-equal` and `asm-pattern-opposite`
+//! `asm-pattern-skip`, `asm-pattern-count`, `asm-pattern-distance`, `asm-pattern-equal` and
+//! `asm-pattern-opposite`
 //! (their checkboxes `…-checkbox`).
 
 use std::collections::HashMap;
@@ -33,7 +36,8 @@ use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{
     CheckboxChange, FeatureDialogAccept, FeatureDialogCancel, NumberField, NumberFieldCommit,
-    NumberFieldState, SelectionList, SelectionListActivate, SelectionListState,
+    NumberFieldState, SelectionList, SelectionListActivate, SelectionListRemove,
+    SelectionListState,
 };
 
 use crate::parts::PartCache;
@@ -58,7 +62,8 @@ impl Plugin for InstancePatternPlugin {
         .add_observer(on_cancel)
         .add_observer(on_check)
         .add_observer(on_number)
-        .add_observer(on_field);
+        .add_observer(on_field)
+        .add_observer(on_remove);
     }
 }
 
@@ -86,6 +91,7 @@ pub fn icon(t: PatternType) -> &'static str {
 pub enum Field {
     Seeds,
     Direction,
+    Skip,
 }
 
 /// The open dialog.
@@ -110,6 +116,8 @@ pub struct PatternSession {
     pub opposite: bool,
     /// The copies kept from the feature edited.
     pub kept: Vec<PatternCopy>,
+    /// The places left empty, by seed and step.
+    pub skipped: Vec<(InstanceId, u32)>,
     pub field: Field,
 }
 
@@ -174,6 +182,7 @@ pub fn open(world: &mut World, t: PatternType) {
         equal_spacing: t == PatternType::Circular,
         opposite: false,
         kept: Vec::new(),
+        skipped: Vec::new(),
     });
 }
 
@@ -216,6 +225,7 @@ pub fn edit(world: &mut World, id: MateId) {
         equal_spacing: p.equal_spacing,
         opposite: p.opposite,
         kept: p.copies.clone(),
+        skipped: p.skipped.clone(),
         field: Field::Direction,
     });
 }
@@ -404,6 +414,29 @@ fn follow_selection(
                     }
                 }
             }
+            Field::Skip => {
+                // Each copy picked (made, or previewed) toggles its place.
+                let planned: Vec<PatternCopy> = preview(world, &s)
+                    .and_then(|(f, _)| f.pattern().map(|p| p.copies.clone()))
+                    .unwrap_or_default();
+                for i in picks.iter().filter_map(super::instance_of) {
+                    let Some(c) = s
+                        .kept
+                        .iter()
+                        .chain(planned.iter())
+                        .find(|c| c.instance == i)
+                    else {
+                        continue;
+                    };
+                    let place = (c.seed, c.step);
+                    match s.skipped.iter().position(|x| *x == place) {
+                        Some(k) => {
+                            s.skipped.remove(k);
+                        }
+                        None => s.skipped.push(place),
+                    }
+                }
+            }
             Field::Direction if s.pattern_type == PatternType::Feature => {
                 let Some((inst, f, name)) = picks.iter().find_map(|p| source_of(world, p)) else {
                     return;
@@ -434,11 +467,32 @@ fn on_field(
     let f = match q.get(ev.entity).map(|n| n.as_str()) {
         Ok("asm-pattern-seeds") => Field::Seeds,
         Ok("asm-pattern-direction") => Field::Direction,
+        Ok("asm-pattern-skip") => Field::Skip,
         _ => return,
     };
     if s.field != f {
         s.field = f;
     }
+}
+
+/// An item's ×: a seed taken out, or a skipped place filled again.
+fn on_remove(ev: On<SelectionListRemove>, q: Query<&Name>, mut commands: Commands) {
+    let skip = match q.get(ev.entity).map(|n| n.as_str()) {
+        Ok("asm-pattern-skip") => true,
+        Ok("asm-pattern-seeds") => false,
+        _ => return,
+    };
+    let i = ev.index;
+    commands.queue(move |world: &mut World| {
+        let Some(mut s) = world.get_resource_mut::<PatternSession>() else {
+            return;
+        };
+        if skip && i < s.skipped.len() {
+            s.skipped.remove(i);
+        } else if !skip && i < s.seeds.len() {
+            s.seeds.remove(i);
+        }
+    });
 }
 
 fn on_check(ev: On<CheckboxChange>, q: Query<&Name>, mut commands: Commands) {
@@ -552,6 +606,7 @@ fn plan(
         },
         equal_spacing: s.equal_spacing,
         copies: Vec::new(),
+        skipped: s.skipped.clone(),
         source,
     };
     let (flat, solids): (
@@ -615,23 +670,79 @@ fn on_cancel(
     }
 }
 
+/// [`plan`] with the previewed copies' ids (the same on every call).
+fn preview(world: &mut World, s: &PatternSession) -> Option<(MateFeature, Vec<Instance>)> {
+    let mut n = 0;
+    plan(world, s, || {
+        n += 1;
+        InstanceId::from_u128(GHOST + n)
+    })
+}
+
 /// Whether a part of the view is a previewed copy.
 fn is_ghost_part(p: &cadrs_core::PartId) -> bool {
     (p.feature.0.as_u128() >> 64) == (GHOST >> 64)
 }
 
-fn sync_dialog(world: &mut World, q_open: &mut QueryState<Entity, With<PatternDialog>>) {
+fn sync_dialog(
+    world: &mut World,
+    q_open: &mut QueryState<Entity, With<PatternDialog>>,
+    mut dimmed: Local<Vec<cadrs_core::PartId>>,
+) {
     let Some(s) = world.get_resource::<PatternSession>().cloned() else {
         let old: Vec<Entity> = q_open.iter(world).collect();
         for e in old {
             world.entity_mut(e).despawn();
         }
         let mut cache = world.resource_mut::<PartCache>();
-        if cache.transparent.iter().any(is_ghost_part) {
-            cache.transparent.retain(|p| !is_ghost_part(p));
+        if cache
+            .transparent
+            .iter()
+            .any(|p| is_ghost_part(p) || dimmed.contains(p))
+        {
+            cache
+                .transparent
+                .retain(|p| !is_ghost_part(p) && !dimmed.contains(p));
         }
+        dimmed.clear();
         return;
     };
+    // Editing: the copies whose places are skipped are drawn translucent until ✓.
+    {
+        let out: Vec<cadrs_core::PartId> = s
+            .kept
+            .iter()
+            .filter(|c| s.skipped.contains(&(c.seed, c.step)))
+            .map(|c| c.instance.part_id())
+            .collect();
+        if *dimmed != out {
+            let mut cache = world.resource_mut::<PartCache>();
+            let back: Vec<cadrs_core::PartId> = dimmed
+                .iter()
+                .filter(|p| !out.contains(p))
+                .copied()
+                .collect();
+            cache.set_transparent(&back, false);
+            cache.set_transparent(&out, true);
+            *dimmed = out;
+        }
+    }
+    // "Instance 3", with its seed's name when there are several seeds.
+    let skip_items: Vec<String> = s
+        .skipped
+        .iter()
+        .map(|(seed, step)| {
+            let n = (step + 1).to_string();
+            if s.seeds.len() > 1 {
+                tr_with(
+                    "asm-pattern-skipped-of",
+                    &[("number", &n), ("seed", &instance_label(world, *seed))],
+                )
+            } else {
+                tr_with("asm-pattern-skipped", &[("number", &n)])
+            }
+        })
+        .collect();
     let seed_items: Vec<String> = s.seeds.iter().map(|i| instance_label(world, *i)).collect();
     let direction_items: Vec<String> = if s.direction.is_some() {
         vec![s.direction_label.clone()]
@@ -639,11 +750,7 @@ fn sync_dialog(world: &mut World, q_open: &mut QueryState<Entity, With<PatternDi
         Vec::new()
     };
     // The preview, which is also what tells ✓ it can go.
-    let mut n = 0;
-    let planned = plan(world, &s, || {
-        n += 1;
-        InstanceId::from_u128(GHOST + n)
-    });
+    let planned = preview(world, &s);
     let valid = planned.is_some();
     let ghosts: Vec<Instance> = planned
         .map(|(_, i)| {
@@ -683,10 +790,11 @@ fn sync_dialog(world: &mut World, q_open: &mut QueryState<Entity, With<PatternDi
         _ => units.with_unit(s.distance, Quantity::Length),
     };
     let key = DialogKey(format!(
-        "{} {:?} {:?} {:?} {} {} {} {} {:?}",
+        "{} {:?} {:?} {:?} {:?} {} {} {} {} {:?}",
         s.name,
         seed_items,
         direction_items,
+        skip_items,
         t,
         s.count,
         distance_text,
@@ -702,6 +810,7 @@ fn sync_dialog(world: &mut World, q_open: &mut QueryState<Entity, With<PatternDi
             let active = match n.as_str() {
                 "asm-pattern-seeds" => s.field == Field::Seeds,
                 "asm-pattern-direction" => s.field == Field::Direction,
+                "asm-pattern-skip" => s.field == Field::Skip,
                 _ => continue,
             };
             if l.active != active {
@@ -752,7 +861,13 @@ fn sync_dialog(world: &mut World, q_open: &mut QueryState<Entity, With<PatternDi
                             .active(s.field == Field::Direction)
                             .build(&tb),
                     );
+                    let skip = SelectionList::new("asm-pattern-skip")
+                        .placeholder(tr("asm-pattern-skip-placeholder"))
+                        .items(skip_items)
+                        .active(s.field == Field::Skip)
+                        .build(&tb);
                     if t == PatternType::Feature {
+                        b.spawn(skip);
                         return;
                     }
                     let distance_label = match (t, s.equal_spacing) {
@@ -784,6 +899,7 @@ fn sync_dialog(world: &mut World, q_open: &mut QueryState<Entity, With<PatternDi
                             .checked(s.opposite)
                             .build(&tb),
                     );
+                    b.spawn(skip);
                 })
                 .build(&th),
         ))
@@ -924,10 +1040,24 @@ mod tests {
         edit(&mut w, f.id);
         assert_eq!(w.resource::<PatternSession>().distance, 360.0);
         w.resource_mut::<PatternSession>().count = 6;
+        // The copy at step 2 clicked in Instances to skip: its place is left empty.
+        w.resource_mut::<PatternSession>().field = Field::Skip;
+        w.resource_mut::<Selection>().0 = vec![Pick::Part(p.copies[1].instance.part_id())];
+        let mut sys = IntoSystem::into_system(follow_selection);
+        sys.initialize(&mut w);
+        sys.run((), &mut w).unwrap();
+        sys.apply_deferred(&mut w);
+        assert_eq!(w.resource::<PatternSession>().skipped, vec![(fl::SCREW, 2)]);
         accept(&mut w);
         let m = model(&w);
         let p2 = m.mate(f.id).unwrap().pattern().unwrap();
-        assert_eq!(p2.copies.len(), 5);
-        assert_eq!(p2.copies[..3], p.copies[..]);
+        assert_eq!(p2.copies.len(), 4);
+        assert_eq!(p2.skipped, vec![(fl::SCREW, 2)]);
+        assert!(
+            m.instance(p.copies[1].instance).is_none(),
+            "the skipped copy is gone"
+        );
+        assert_eq!(p2.copies[0], p.copies[0]);
+        assert_eq!(p2.copies[1], p.copies[2]);
     }
 }

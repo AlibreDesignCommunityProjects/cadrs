@@ -75,8 +75,10 @@ pub struct AssemblyPattern {
     pub distance: f64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub equal_spacing: bool,
-    /// A copy deleted on its own leaves its slot out.
     pub copies: Vec<PatternCopy>,
+    /// The places left empty, by seed and step: Skip instances, or a copy deleted on its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<(InstanceId, u32)>,
     /// What drives a pattern-driven pattern; its part instance is [`AssemblyPattern::direction`]'s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PatternSource>,
@@ -312,8 +314,14 @@ pub fn plan(
     let axis = axis_frame(asm, Some(solids), &pose_of, &pattern.direction);
     let mut copies = Vec::new();
     let mut instances = Vec::new();
+    pattern
+        .skipped
+        .retain(|(s, k)| pattern.seeds.contains(s) && *k >= 1 && *k < pattern.count);
     for step in 1..pattern.count {
         for &seed in &pattern.seeds {
+            if pattern.skipped.contains(&(seed, step)) {
+                continue;
+            }
             let s = asm
                 .instance(seed)
                 .ok_or_else(|| CommandError::Invalid("seed instance not found".into()))?;

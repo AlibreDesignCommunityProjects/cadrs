@@ -111,7 +111,8 @@ mod tests {
     use super::*;
 
     fn root(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cadrs-safe-start-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("cadrs-safe-start-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -129,7 +130,10 @@ mod tests {
         leave_marker(&root);
         let was = recover(&root).unwrap();
         assert!(was.social);
-        assert_eq!(Preferences::load(&root).feature_flags, FeatureFlags::default());
+        assert_eq!(
+            Preferences::load(&root).feature_flags,
+            FeatureFlags::default()
+        );
         assert!(!root.join(MARKER).exists());
         // With no flags on, a marker is just taken away.
         leave_marker(&root);

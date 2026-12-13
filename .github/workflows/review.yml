@@ -1,16 +1,5 @@
 name: Review
 
-# A fork's pull request waits for a maintainer's approval before its CI runs on the self-hosted
-# runners (Settings › Actions › "Require approval for all external contributors"). Here Claude
-# reads the diff first (tools/ci/review_pr.py) and approves the waiting run itself when it finds
-# ordinary work, fails this check when it finds harm, and otherwise leaves the run to a
-# maintainer. Needs an ANTHROPIC_API_KEY repository secret; without one every run is left to a
-# maintainer.
-#
-# pull_request_target runs main's copy of this file and of the script, with secrets, whatever
-# the pull request changes. So it never checks out or runs the pull request's code, and it runs
-# on GitHub's runner, never on the machine that code runs on.
-
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]

@@ -46,7 +46,9 @@ a frame's path.
 ## 3D sketch
 
 3D sketch draws lines, arcs and splines through points in space. Like a helix, it shows in the
-Part Studio and can be used as a sweep path or a frame's path.
+Part Studio and can be used as a sweep path or a frame's path. A Plane can stand on its points
+and curves: pick them one by one in the Plane's **Entities** (three points for Three point, a
+line and a point for Point normal, a curve and a point for Curve point).
 
 - **Points**: pick part vertices, sketch points or the origin in the view, or type **X**, **Y**
   and **Z** and press **Add point**.

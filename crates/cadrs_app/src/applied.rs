@@ -391,6 +391,7 @@ impl AppliedSession {
             sketch_points: false,
             plane_features: false,
             curve_features: false,
+            sketch3d: false,
             connectors: false,
             // A pattern's Skip dots are clicked in any field (PS22.5).
             dots: matches!(self.kind, AppliedKind::Pattern(_)).then_some(self.feature),
@@ -437,6 +438,7 @@ impl AppliedSession {
                 sketch_curves: true,
                 sketch_points: true,
                 curve_features: true,
+                sketch3d: true,
                 // The plane can't be built on itself.
                 skip_op: None,
                 ..none
@@ -2133,21 +2135,36 @@ fn draw_sketch_point_picks(
 ) {
     let v = view.view;
     let rot = Quat::from_rotation_arc(Vec3::Z, v.back());
-    for sc in &cache.sketch_curves {
-        for (id, p) in &sc.points {
-            let pick = Pick::SketchPoint(sc.sketch, *id);
-            let color = if highlight.is_hovered(pick) {
-                crate::parts::HOVER
-            } else if selection.contains(pick) {
-                crate::parts::SELECTED
-            } else {
-                continue;
-            };
-            let at = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
-            for r in [0.8, 1.6, 2.4, 3.2, 4.2] {
-                g.circle(Isometry3d::new(at, rot), r * v.scale, color)
-                    .resolution(20);
-            }
+    let points = cache
+        .sketch_curves
+        .iter()
+        .flat_map(|sc| {
+            sc.points
+                .iter()
+                .map(|(id, p)| (Pick::SketchPoint(sc.sketch, *id), *p))
+        })
+        .chain(cache.sketch3d.iter().flat_map(|(s, curves)| {
+            curves.iter().enumerate().flat_map(move |(c, curve)| {
+                curve
+                    .points()
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| !curve.is_handle(*i))
+                    .map(move |(i, p)| (Pick::Sketch3dPoint(*s, c as u32, i as u32), p))
+            })
+        }));
+    for (pick, p) in points {
+        let color = if highlight.is_hovered(pick) {
+            crate::parts::HOVER
+        } else if selection.contains(pick) {
+            crate::parts::SELECTED
+        } else {
+            continue;
+        };
+        let at = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+        for r in [0.8, 1.6, 2.4, 3.2, 4.2] {
+            g.circle(Isometry3d::new(at, rot), r * v.scale, color)
+                .resolution(20);
         }
     }
 }

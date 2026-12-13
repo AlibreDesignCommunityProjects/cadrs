@@ -3468,6 +3468,14 @@ fn get_selection(world: &mut World) -> Result<Value, String> {
                 "kind": "sketch_point", "sketch": feature_name(f), "sketch_id": f, "point": q,
                 "stale": feature_name(f).is_none(),
             })),
+            Pick::Sketch3dCurve(f, c) => Some(json!({
+                "kind": "sketch3d_curve", "sketch": feature_name(f), "sketch_id": f, "curve": c,
+                "stale": feature_name(f).is_none(),
+            })),
+            Pick::Sketch3dPoint(f, c, q) => Some(json!({
+                "kind": "sketch3d_point", "sketch": feature_name(f), "sketch_id": f,
+                "curve": c, "point": q, "stale": feature_name(f).is_none(),
+            })),
             Pick::Assembly => Some(json!({ "kind": "assembly" })),
             Pick::Instance(f, i, j) => Some(json!({
                 "kind": "pattern_instance", "feature": feature_name(f), "feature_id": f,

@@ -1075,6 +1075,8 @@ pub struct PartCache {
     pub curves: HashMap<FeatureId, cadrs_core::surfacing::CurveGeom>,
     /// The curves the view draws ([`crate::plane_display::shown_curves`]): the ones picked.
     pub shown_curves: Vec<FeatureId>,
+    /// The curves of the shown 3D sketches, for picking their points and curves one by one.
+    pub sketch3d: Vec<(FeatureId, Vec<cadrs_core::sketch3d::Sketch3dCurve>)>,
     /// Whether the connectors are shown (K), so they can be picked.
     pub connectors_shown: bool,
     /// Whether the origin is hidden (Preferences › Interface › Origin), so it isn't picked in
@@ -6501,6 +6503,9 @@ pub struct PickFilter {
     pub plane_features: bool,
     /// Curve features (a Helix, a package's edges; #634), picked as [`Pick::Feature`].
     pub curve_features: bool,
+    /// The points and curves of shown 3D sketches, one by one ([`Pick::Sketch3dPoint`],
+    /// [`Pick::Sketch3dCurve`]).
+    pub sketch3d: bool,
     /// Mate connector features (P3.8), picked as [`Pick::Feature`] at their origin.
     pub connectors: bool,
     /// The Skip dots of this pattern (P3.8), picked as [`Pick::Instance`].
@@ -6527,6 +6532,7 @@ impl PickFilter {
             sketch_points: false,
             plane_features: false,
             curve_features: false,
+            sketch3d: false,
             connectors: false,
             dots: None,
             skip_op: None,
@@ -6550,6 +6556,7 @@ impl PickFilter {
             sketch_points: false,
             plane_features: true,
             curve_features: true,
+            sketch3d: false,
             connectors: true,
             dots: None,
             skip_op: None,
@@ -7224,6 +7231,53 @@ pub fn pick_curve_feature(
     best
 }
 
+/// The nearest point of a shown 3D sketch within [`VERTEX_PICK_PX`] of a screen offset: its
+/// sketch, curve and index in the curve's points (not a path's handles).
+pub fn pick_sketch3d_point(
+    cache: &PartCache,
+    view: &ViewState,
+    offset: Vec2,
+) -> Option<(FeatureId, u32, u32)> {
+    let mut best: Option<(f32, FeatureId, u32, u32)> = None;
+    for (id, curves) in &cache.sketch3d {
+        for (c, curve) in curves.iter().enumerate() {
+            for (i, p) in curve.points().iter().enumerate() {
+                if curve.is_handle(i) {
+                    continue;
+                }
+                let d = view.project(v3(*p)).distance(offset);
+                if d <= VERTEX_PICK_PX && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, *id, c as u32, i as u32));
+                }
+            }
+        }
+    }
+    best.map(|(_, s, c, p)| (s, c, p))
+}
+
+/// The nearest curve of a shown 3D sketch within [`EDGE_PICK_PX`] of a screen offset.
+pub fn pick_sketch3d_curve(
+    cache: &PartCache,
+    view: &ViewState,
+    offset: Vec2,
+) -> Option<(FeatureId, u32)> {
+    let mut best: Option<(f32, FeatureId, u32)> = None;
+    for (id, curves) in &cache.sketch3d {
+        for (c, curve) in curves.iter().enumerate() {
+            for w in curve.polyline(16).windows(2) {
+                let (sa, sb) = (view.project(v3(w[0])), view.project(v3(w[1])));
+                let seg = sb - sa;
+                let t = ((offset - sa).dot(seg) / seg.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                let d = offset.distance(sa + seg * t);
+                if d <= EDGE_PICK_PX && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, *id, c as u32));
+                }
+            }
+        }
+    }
+    best.map(|(_, s, c)| (s, c))
+}
+
 /// What is under the pointer: the origin (within 6 px), else a part vertex or edge (if the
 /// filter allows them and no sketch region lies in front), else the nearest of the part faces
 /// and sketch regions allowed by `filter`, else a default plane.
@@ -7278,6 +7332,14 @@ pub fn pick_scene_selected(
         && let Some((s, c, _)) = pick_sketch_curve(cache, view, offset)
     {
         return Some(Pick::SketchCurve(s, c));
+    }
+    if filter.sketch3d {
+        if let Some((s, c, p)) = pick_sketch3d_point(cache, view, offset) {
+            return Some(Pick::Sketch3dPoint(s, c, p));
+        }
+        if let Some((s, c)) = pick_sketch3d_curve(cache, view, offset) {
+            return Some(Pick::Sketch3dCurve(s, c));
+        }
     }
     // A curve feature lies on the face it was made on: it wins over the face and its edges.
     if filter.curve_features
@@ -8282,6 +8344,36 @@ mod tests {
         assert_eq!(pick_curve_feature(&cache, &view, off), None);
         cache.shown_curves.clear();
         assert_eq!(pick_scene(&cache, &view, at, path), None);
+    }
+
+    /// A Plane's Entities field picks a 3D sketch's points and curves one by one: a point at
+    /// its place, a curve along it; other fields still take the whole sketch.
+    #[test]
+    fn a_3d_sketch_point_and_curve_are_picked_one_by_one() {
+        use cadrs_core::sketch3d::Sketch3dCurve;
+        let sk = FeatureId::new();
+        let line = Sketch3dCurve::Line {
+            start: [0.0, 0.0, 0.0],
+            end: [40.0, 0.0, 20.0],
+        };
+        let mut cache = PartCache::default();
+        cache.sketch3d = vec![(sk, vec![line])];
+        let view = ViewState::standard(StandardView::Isometric);
+        let plane = PickFilter {
+            sketch3d: true,
+            ..PickFilter::none()
+        };
+        let end = view.project(Vec3::new(40.0, 0.0, 20.0));
+        assert_eq!(
+            pick_scene(&cache, &view, end, plane),
+            Some(Pick::Sketch3dPoint(sk, 0, 1))
+        );
+        let mid = view.project(Vec3::new(20.0, 0.0, 10.0));
+        assert_eq!(
+            pick_scene(&cache, &view, mid, plane),
+            Some(Pick::Sketch3dCurve(sk, 0))
+        );
+        assert_eq!(pick_scene(&cache, &view, mid, PickFilter::none()), None);
     }
 
     /// While a feature's dialog is open picks land on the ghost (the parts before the feature):

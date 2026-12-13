@@ -155,6 +155,14 @@ pub fn entity_of(pick: Pick, cache: &PartCache) -> Option<Measured> {
             let s = cache.sketch_curves.iter().find(|s| s.sketch == f)?;
             Measured::point(s.points.iter().find(|(id, _)| *id == p)?.1)
         }
+        Pick::Sketch3dCurve(f, c) => {
+            let (_, curves) = cache.sketch3d.iter().find(|(s, _)| *s == f)?;
+            Measured::polyline(&curves.get(c as usize)?.polyline(16))
+        }
+        Pick::Sketch3dPoint(f, c, p) => {
+            let (_, curves) = cache.sketch3d.iter().find(|(s, _)| *s == f)?;
+            Measured::point(*curves.get(c as usize)?.points().get(p as usize)?)
+        }
         Pick::Region(..) | Pick::Assembly | Pick::Instance(..) => return None,
     })
 }

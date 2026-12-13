@@ -141,6 +141,12 @@ pub(crate) fn items(
                 }
                 PlaneEntity::Origin => tr("model-origin"),
                 PlaneEntity::Curve(f) => name_of(features, *f),
+                PlaneEntity::Sketch3dPoint { sketch, .. } => {
+                    tr_with("common-vertex-of", &[("name", &name_of(features, *sketch))])
+                }
+                PlaneEntity::Sketch3dCurve { sketch, .. } => {
+                    tr_with("common-curve-of", &[("name", &name_of(features, *sketch))])
+                }
             })
             .collect(),
         (FeatureKind::Sweep(x), Role::SweepProfile) => {

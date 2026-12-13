@@ -126,6 +126,14 @@ pub(super) fn sketch_of(before: &[Feature], sketch: FeatureId) -> Option<(&Sketc
     Some((&sk.geometry, sk.plane?.frame()))
 }
 
+/// The 3D sketch `sketch` of the features.
+fn sketch3d_of(before: &[Feature], sketch: FeatureId) -> Option<&crate::sketch3d::Sketch3dFeature> {
+    match &before.iter().find(|f| f.id == sketch)?.kind {
+        crate::FeatureKind::Sketch3d(x) => Some(x),
+        _ => None,
+    }
+}
+
 /// The point of a vertex reference (by name, else the vertex still at the stored point).
 fn vertex_point(state: &State, v: &crate::document::VertexRef) -> Option<[f64; 3]> {
     let solid = state.part(v.part).map(|p| p.part.solid.clone())?;
@@ -282,6 +290,21 @@ impl Rebuilder {
             PlaneEntity::Curve(f) => {
                 RefGeom::Curve(state.curves.get(f).ok_or_else(lost)?.polyline())
             }
+            PlaneEntity::Sketch3dCurve { sketch, curve } => crate::plane::sketch3d_curve_geom(
+                sketch3d_of(before, *sketch)
+                    .and_then(|x| x.curves.get(*curve as usize))
+                    .ok_or_else(lost)?,
+            ),
+            PlaneEntity::Sketch3dPoint {
+                sketch,
+                curve,
+                point,
+            } => RefGeom::Point(
+                sketch3d_of(before, *sketch)
+                    .and_then(|x| x.curves.get(*curve as usize))
+                    .and_then(|c| c.points().get(*point as usize).copied())
+                    .ok_or_else(lost)?,
+            ),
             PlaneEntity::Edge(r) => {
                 let edge = edge_of(state, r).ok_or_else(lost)?;
                 // The kernel's exact curve where it has one.

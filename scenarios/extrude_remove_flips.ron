@@ -1,7 +1,8 @@
 // #72: switching an extrude to Remove turns it into the material, and back to Add away from
 // it. A 40 x 40 block extruded 20 down from Top; a Ø16 circle on Top extrudes up (New); the
 // Remove tab flips it down into the block (a hole); the Add tab flips it back up. A circle on
-// Top under a block (its default way already cuts into it) keeps its direction.
+// Top under a block (its default way already cuts into it) keeps its direction. Remove picked
+// before the circle: picking it turns the cut down into the block (a Ø16 hole through 20).
 Scenario(
     start: Some("document"),
     steps: [
@@ -31,5 +32,15 @@ Scenario(
         Wait(3),
         Screenshot("03-add-flips-back-up"),
         Key("Escape"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(ui("extrude-operation-2")),
+        Click(ui("feature-sketch-2")),
+        Hover(world(205.5, -99.6)),
+        Wait(3),
+        Screenshot("04-remove-first-cuts-down"),
+        Key("Enter"),
+        Wait(3),
+        ExpectNear("volume Part 1", 27978.761, 0.01),
     ],
 )

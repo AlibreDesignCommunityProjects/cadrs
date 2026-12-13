@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use cadrs_core::configuration::{
     self as cfg, CellValue, ConfigInput, ConfigValues, Configuration, ConfiguredParam,
     EditConfiguration, InputKind, InputValue, InstanceConfiguration, ListRow, ParamTarget,
-    SetActiveConfiguration, SetInstanceConfiguration,
+    SetActiveConfiguration, SetInstanceConfiguration, ValueLimits,
 };
 use cadrs_core::document::Element;
 use cadrs_core::variables::VariableType;
@@ -288,7 +288,20 @@ pub fn describe(world: &World, element: ElementId) -> Result<Value, String> {
                     v["default"] = json!(rows.get(*default).map(|r| &r.name));
                 }
                 InputKind::Checkbox { default } => v["default"] = json!(default),
-                InputKind::Value { default, .. } => v["default"] = json!(default),
+                InputKind::Value {
+                    default, limits, ..
+                } => {
+                    v["default"] = json!(default);
+                    if let Some(min) = limits.min {
+                        v["min"] = json!(min);
+                    }
+                    if let Some(max) = limits.max {
+                        v["max"] = json!(max);
+                    }
+                    if !limits.allowed.is_empty() {
+                        v["allowed"] = json!(limits.allowed);
+                    }
+                }
             }
             // `#name` in expressions: a Checkbox's and a Value's own, each column's.
             if i.defines_variable() {
@@ -392,15 +405,33 @@ fn build(
                     "angle" => cadrs_core::configuration::ValueKind::Angle,
                     _ => cadrs_core::configuration::ValueKind::Number,
                 };
+                let number = |what: &str, v: &Value| match v {
+                    Value::Number(n) => n
+                        .as_f64()
+                        .ok_or_else(|| format!("{}: the {what} {v} is not a number", s.name)),
+                    Value::String(t) => units
+                        .eval(t, kind.quantity())
+                        .map_err(|e| format!("{}: {t}: {e}", s.name)),
+                    v => Err(format!("{}: the {what} {v} is not a value", s.name)),
+                };
                 let default = match &s.default {
                     None => 0.0,
-                    Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
-                    Some(Value::String(t)) => units
-                        .eval(t, kind.quantity())
-                        .map_err(|e| format!("{}: {t}: {e}", s.name))?,
-                    Some(v) => return Err(format!("{}: the default {v} is not a value", s.name)),
+                    Some(v) => number("default", v)?,
                 };
-                InputKind::Value { kind, default }
+                let limits = ValueLimits {
+                    min: s.min.as_ref().map(|v| number("minimum", v)).transpose()?,
+                    max: s.max.as_ref().map(|v| number("maximum", v)).transpose()?,
+                    allowed: s
+                        .allowed
+                        .iter()
+                        .map(|v| number("allowed value", v))
+                        .collect::<Result<_, _>>()?,
+                };
+                InputKind::Value {
+                    kind,
+                    default,
+                    limits,
+                }
             }
             k => {
                 return Err(format!(

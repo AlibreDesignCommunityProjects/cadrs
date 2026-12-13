@@ -220,6 +220,22 @@ fn input_row(
             }
             // (Committed by the configuration table's own handler: the block is a
             // `ConfigElement`.)
+            (InputKind::Value { kind, limits, .. }, cfg::Resolved::Number(x))
+                if !limits.allowed.is_empty() =>
+            {
+                let mut sel = Select::new(format!("feature-config-{k}-value"));
+                for a in &limits.allowed {
+                    sel = sel.option(crate::config_table::show_number(units, *kind, *a), true);
+                }
+                if let Some(at) = limits
+                    .allowed
+                    .iter()
+                    .position(|a| (a - x).abs() <= 1e-9 * a.abs().max(1.0))
+                {
+                    sel = sel.selected(at);
+                }
+                row.spawn((ConfigRole::Pick(input.id), sel.build(t)));
+            }
             (InputKind::Value { kind, .. }, cfg::Resolved::Number(x)) => {
                 row.spawn((
                     ConfigRole::Value(input.id),

@@ -856,6 +856,15 @@ pub struct ConfigInputSpec {
     /// Value's number or value with its unit.
     #[serde(default)]
     pub default: Option<serde_json::Value>,
+    /// A Value's smallest and largest value (ends included): a number or a value with its unit.
+    #[serde(default)]
+    pub min: Option<serde_json::Value>,
+    #[serde(default)]
+    pub max: Option<serde_json::Value>,
+    /// A Value's allowed values (empty: any in the range); compared as values, so "1 cm"
+    /// equals "10 mm".
+    #[serde(default)]
+    pub allowed: Vec<serde_json::Value>,
     /// Its configured parameters: the table's columns.
     #[serde(default)]
     pub parameters: Vec<ConfigParamSpec>,

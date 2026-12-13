@@ -1192,3 +1192,148 @@ fn a_length_input_reads_in_the_document_s_units() {
     d.d.units.length = cadrs_sketch::units::LengthUnit::Inch;
     assert_eq!(input_text(&d.d, d.el, "length").as_deref(), Some("2"));
 }
+
+/// #850: a Value input's range and allowed values refuse a value outside them (shown, an
+/// instance's) and leave the configuration as it was; new limits the shown value breaks are
+/// refused too.
+#[test]
+fn a_value_outside_its_limits_is_refused() {
+    use cadrs_core::configuration::{ValueKind, ValueLimits};
+    let mut d = Doc::new();
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::value("Thick", ValueKind::Length, 10.0))
+    });
+    d.set_depth("#Thick", 10.0);
+    let id = d.input("Thick").id;
+    let set_limits = |d: &mut Doc, limits: ValueLimits| {
+        let mut c = d.cfg();
+        let InputKind::Value { limits: l, .. } = &mut c.input_mut(id).unwrap().kind else {
+            unreachable!()
+        };
+        *l = limits;
+        d.h.execute(
+            &mut d.d,
+            &EditConfiguration {
+                element: d.el,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        )
+    };
+    let try_pick = |d: &mut Doc, x: f64| {
+        let mut values = ConfigValues::default();
+        values.set(id, InputValue::Number(x));
+        d.h.execute(
+            &mut d.d,
+            &SetActiveConfiguration {
+                element: d.el,
+                values,
+            },
+        )
+    };
+    set_limits(
+        &mut d,
+        ValueLimits {
+            min: Some(5.0),
+            max: Some(30.0),
+            allowed: Vec::new(),
+        },
+    )
+    .unwrap();
+    let err = try_pick(&mut d, 40.0).unwrap_err().to_string();
+    assert!(err.contains("above the maximum"), "{err}");
+    rel(d.volume(), AREA * 10.0 - HOLE_VOLUME);
+    try_pick(&mut d, 20.0).unwrap();
+    rel(d.volume(), AREA * 20.0 - HOLE_VOLUME);
+
+    // A maximum below the value shown, a minimum above the maximum, a default outside: refused.
+    assert!(
+        set_limits(
+            &mut d,
+            ValueLimits {
+                max: Some(15.0),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        set_limits(
+            &mut d,
+            ValueLimits {
+                min: Some(30.0),
+                max: Some(20.0),
+                allowed: Vec::new()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        set_limits(
+            &mut d,
+            ValueLimits {
+                min: Some(12.0),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+
+    // Allowed values compare as values: 2 cm is the allowed 20 mm.
+    set_limits(
+        &mut d,
+        ValueLimits {
+            allowed: vec![10.0, 20.0],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let err = try_pick(&mut d, 15.0).unwrap_err().to_string();
+    assert!(err.contains("not one of the allowed values"), "{err}");
+    let cm = cadrs_sketch::units::eval("2 cm", cadrs_sketch::units::Quantity::Length).unwrap();
+    try_pick(&mut d, cm).unwrap();
+    try_pick(&mut d, 10.0).unwrap();
+
+    // An instance's value is held to them as well.
+    let asm = ElementId::new();
+    d.run(&AddElement {
+        id: asm,
+        kind: NewElementKind::Assembly,
+        name: None,
+        after: None,
+    });
+    let instance = |x: f64| {
+        let mut values = ConfigValues::default();
+        values.set(id, InputValue::Number(x));
+        let mut i = Instance::new(
+            InstanceId::new(),
+            InstanceSource::Part {
+                element: d.el,
+                part: PLATE_PART,
+            },
+            Pose::default(),
+        );
+        i.configuration = Some(InstanceConfiguration {
+            studio: d.el,
+            values,
+        });
+        InsertInstance {
+            element: asm,
+            instance: i,
+        }
+    };
+    assert!(d.h.execute(&mut d.d, &instance(15.0)).is_err());
+    d.run(&instance(20.0));
+    // Limits an instance's value breaks are refused.
+    assert!(
+        set_limits(
+            &mut d,
+            ValueLimits {
+                allowed: vec![10.0],
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+}

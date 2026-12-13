@@ -256,9 +256,19 @@ impl Configuration {
                     }
                 }
                 InputKind::Checkbox { .. } => {}
-                InputKind::Value { .. } => {
+                InputKind::Value {
+                    kind,
+                    default,
+                    limits,
+                } => {
                     if !input.params.is_empty() {
                         return Some(format!("{}: a value has no table", input.name));
+                    }
+                    if let Some(p) = limits.problem(*kind) {
+                        return Some(format!("{}: {p}", input.name));
+                    }
+                    if let Err(e) = limits.check(*default, *kind) {
+                        return Some(format!("{}: the default {e}", input.name));
                     }
                 }
             }
@@ -455,7 +465,11 @@ impl ConfigInput {
         Self {
             id: ConfigInputId::new(),
             name: name.into(),
-            kind: InputKind::Value { kind, default },
+            kind: InputKind::Value {
+                kind,
+                default,
+                limits: ValueLimits::default(),
+            },
             params: Vec::new(),
             no_variable: false,
         }
@@ -509,8 +523,20 @@ impl ConfigInput {
         }
     }
 
-    /// Whether `value` is one it can take (why not: a deleted row, the wrong kind of value).
+    /// Whether `value` is one it can take (why not: a deleted row, the wrong kind of value, a
+    /// Value outside its limits).
     pub fn check_value(&self, value: &InputValue) -> Result<(), String> {
+        self.check_kind(value)?;
+        match (&self.kind, value) {
+            (InputKind::Value { kind, limits, .. }, InputValue::Number(x)) => limits
+                .check(*x, *kind)
+                .map_err(|e| format!("{}: {e}", self.name)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether `value` is of its kind and names a row it has, limits aside.
+    fn check_kind(&self, value: &InputValue) -> Result<(), String> {
         match (&self.kind, value) {
             (InputKind::List { rows, .. }, InputValue::Row(r)) => rows
                 .iter()
@@ -526,8 +552,9 @@ impl ConfigInput {
     /// Its value as the features see it: `value`, or its default where `value` is missing or
     /// doesn't fit.
     pub fn resolve_value(&self, value: Option<&InputValue>) -> Resolved {
+        // A value saved before its limits were set still builds as it was.
         let value = value
-            .filter(|v| self.check_value(v).is_ok())
+            .filter(|v| self.check_kind(v).is_ok())
             .cloned()
             .unwrap_or_else(|| self.default_value());
         match (&self.kind, value) {
@@ -573,7 +600,87 @@ pub enum InputKind {
         /// mm, degrees or a number.
         #[serde(default)]
         default: f64,
+        #[serde(default, skip_serializing_if = "ValueLimits::is_none")]
+        limits: ValueLimits,
     },
+}
+
+/// What a Value input may be set to: a range (ends included) and a list of allowed values, in
+/// mm, degrees or a number. A value set outside them is refused (the Configuration panel, an
+/// instance's configuration, MCP).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ValueLimits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// Empty: any value in the range.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed: Vec<f64>,
+}
+
+impl ValueLimits {
+    pub fn is_none(&self) -> bool {
+        self.min.is_none() && self.max.is_none() && self.allowed.is_empty()
+    }
+
+    /// Why `x` breaks them ("450 mm is above the maximum, 400 mm"), for a Value of `kind`.
+    pub fn check(&self, x: f64, kind: ValueKind) -> Result<(), String> {
+        let show = |v: f64| kind.plain(v);
+        if let Some(min) = self.min
+            && x < min - same_tolerance(min)
+        {
+            return Err(format!("{} is below the minimum, {}", show(x), show(min)));
+        }
+        if let Some(max) = self.max
+            && x > max + same_tolerance(max)
+        {
+            return Err(format!("{} is above the maximum, {}", show(x), show(max)));
+        }
+        if !self.allowed.is_empty() && !self.allowed.iter().any(|a| same_number(*a, x)) {
+            let list: Vec<String> = self.allowed.iter().map(|a| show(*a)).collect();
+            return Err(format!(
+                "{} is not one of the allowed values ({})",
+                show(x),
+                list.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
+    /// Why they can't be used (a minimum above the maximum, an allowed value outside them).
+    pub fn problem(&self, kind: ValueKind) -> Option<String> {
+        let all = self.min.iter().chain(&self.max).chain(&self.allowed);
+        if all.clone().any(|x| !x.is_finite()) {
+            return Some("a limit is not a number".into());
+        }
+        if let (Some(min), Some(max)) = (self.min, self.max)
+            && min > max
+        {
+            return Some(format!(
+                "the minimum, {}, is above the maximum, {}",
+                kind.plain(min),
+                kind.plain(max)
+            ));
+        }
+        let range = ValueLimits {
+            allowed: Vec::new(),
+            ..self.clone()
+        };
+        self.allowed
+            .iter()
+            .find_map(|a| range.check(*a, kind).err())
+            .map(|e| format!("an allowed value: {e}"))
+    }
+}
+
+/// Equal up to rounding: 1 cm and 10 mm, both stored in mm, are one value.
+fn same_number(a: f64, b: f64) -> bool {
+    (a - b).abs() <= same_tolerance(a)
+}
+
+fn same_tolerance(x: f64) -> f64 {
+    1e-9 * x.abs().max(1.0)
 }
 
 impl InputKind {
@@ -2475,6 +2582,9 @@ impl Command for EditConfiguration {
         if let Some(p) = configuration.problem() {
             return Err(CommandError::Invalid(p));
         }
+        if let Some(p) = limits_broken(doc, self.element, &configuration) {
+            return Err(CommandError::Invalid(p));
+        }
         if let Some(n) = configuration.names().iter().find(|n| taken.contains(n)) {
             return Err(CommandError::Invalid(format!("#{n} is already a variable")));
         }
@@ -2717,6 +2827,34 @@ impl Command for RenameConfigName {
         refresh_assembly(doc, self.element, false);
         Ok(())
     }
+}
+
+/// Why new limits can't be set: the configuration shown, or an assembly instance's, has a
+/// value they refuse.
+fn limits_broken(doc: &Document, studio: ElementId, c: &Configuration) -> Option<String> {
+    let instances = doc
+        .elements
+        .iter()
+        .filter_map(|e| Some((e, e.assembly_model()?)))
+        .flat_map(|(e, a)| a.instances.iter().map(move |i| (e, i)))
+        .filter_map(|(e, i)| {
+            let ic = i.configuration.as_ref()?;
+            (ic.studio == studio).then_some((Some(e.name.as_str()), &ic.values))
+        });
+    for (place, values) in std::iter::once((None, &c.active)).chain(instances) {
+        for input in &c.inputs {
+            let Some(v) = values.get(input.id) else {
+                continue;
+            };
+            if let Err(e) = input.check_value(v) {
+                return Some(match place {
+                    None => format!("{e} in the configuration shown"),
+                    Some(a) => format!("{e} in an instance in {a}"),
+                });
+            }
+        }
+    }
+    None
 }
 
 /// Picks the configuration a Part Studio shows.

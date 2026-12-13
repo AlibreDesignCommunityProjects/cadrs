@@ -26,6 +26,13 @@ A configured Part Studio shows its configuration at the top of the feature list,
 value in one line ("M8, 40, A4"); its tooltip names each input. Click it to open the
 **Configuration** panel and pick another.
 
+A Value input (a Length, an Angle or a Number) can be limited under its row in the panel:
+**limits** take a minimum and a maximum (ends included; empty, no limit) and **allowed** a list
+of the only values it may take, separated by `;` (`100 mm; 200 mm; 400 mm`). With allowed values
+the value is picked from a drop-down. A value outside the limits is refused, in the panel, for an
+assembly instance and through MCP, and the configuration stays as it was; so are limits that
+the value shown or an instance's value breaks. The default moves into new limits.
+
 ### New, Add, Remove and Intersect
 
 Features that make solids (Extrude, Revolve, Sweep, Loft, and part patterns and mirrors) have a

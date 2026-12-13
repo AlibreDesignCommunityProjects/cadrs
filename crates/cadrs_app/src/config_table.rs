@@ -70,6 +70,12 @@ pub(crate) enum ConfigRole {
     /// A Value's kind and value.
     Kind(ConfigInputId),
     Value(ConfigInputId),
+    /// A Value's allowed value picked from its list (the list's index).
+    Pick(ConfigInputId),
+    /// A Value's limits: its minimum, maximum and allowed values (empty: none).
+    Min(ConfigInputId),
+    Max(ConfigInputId),
+    Allowed(ConfigInputId),
     /// A configuration's heading (its index): clicked, shown; double-clicked, renamed.
     Show(ConfigInputId, usize),
     /// [+]: a configuration (a List's) added, a copy of the last.
@@ -319,7 +325,7 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                             .build(t),
                     ));
                     match &input.kind {
-                        InputKind::Value { kind, .. } => {
+                        InputKind::Value { kind, limits, .. } => {
                             let mut sel =
                                 Select::new(format!("{out}-type")).width(Val::Px(OUT_TYPE_W));
                             for k in cfg::ValueKind::ALL {
@@ -334,6 +340,22 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                                 cfg::Resolved::Number(x) => x,
                                 _ => 0.0,
                             };
+                            if !limits.allowed.is_empty() {
+                                let mut pick =
+                                    Select::new(format!("{out}-1")).width(Val::Px(cell_w));
+                                for a in &limits.allowed {
+                                    pick = pick.option(show_number(&s.units, *kind, *a), true);
+                                }
+                                let at = limits
+                                    .allowed
+                                    .iter()
+                                    .position(|a| (a - value).abs() <= 1e-9 * a.abs().max(1.0));
+                                if let Some(at) = at {
+                                    pick = pick.selected(at);
+                                }
+                                r.spawn((ConfigRole::Pick(id), pick.build(t)));
+                                return;
+                            }
                             let mut field = TextInput::new(format!("{out}-1"))
                                 .value(s.units.with_unit(value, kind.quantity()))
                                 .width(Val::Px(cell_w))
@@ -575,6 +597,9 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
             }
         });
     });
+    if let InputKind::Value { kind, limits, .. } = &input.kind {
+        spawn_limits(b, t, s, &config, *kind, limits, name_w, cell_w);
+    }
     // + Output (not a Value's: it is one), and the input's removal.
     b.spawn(Node {
         height: Val::Px(30.0),
@@ -605,6 +630,89 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                 .build(t),
         ));
     });
+}
+
+/// A Value's limits under its row: the minimum and maximum, and the allowed values.
+#[allow(clippy::too_many_arguments)]
+fn spawn_limits(
+    b: &mut ChildSpawner,
+    t: &Theme,
+    s: &TableSpec,
+    config: &str,
+    kind: cfg::ValueKind,
+    limits: &cfg::ValueLimits,
+    name_w: f32,
+    cell_w: f32,
+) {
+    let id = s.input.id;
+    let text = |v: Option<f64>| {
+        v.map(|x| show_number(&s.units, kind, x))
+            .unwrap_or_default()
+    };
+    let field = |name: String, value: String, w: f32| {
+        TextInput::new(name)
+            .value(value)
+            .placeholder(tr("config-limit-none"))
+            .width(Val::Px(w))
+            .height(22.0)
+            .select_all_on_focus()
+            .build(t)
+    };
+    let label = |r: &mut ChildSpawner, key: &str| {
+        r.spawn((
+            t.text(tr(key), t.font_sm, FontWeight::MEDIUM, t.muted_foreground),
+            Node {
+                width: Val::Px(name_w),
+                flex_shrink: 0.0,
+                ..default()
+            },
+        ))
+        .insert(TextLayout::no_wrap());
+    };
+    b.spawn((Name::new(format!("{config}-range")), row()))
+        .with_children(|r| {
+            label(r, "config-limit-range");
+            r.spawn((
+                ConfigRole::Min(id),
+                field(format!("{config}-min"), text(limits.min), OUT_TYPE_W),
+                Tooltip::new(tr("config-limit-min")),
+            ));
+            r.spawn((
+                ConfigRole::Max(id),
+                field(format!("{config}-max"), text(limits.max), cell_w),
+                Tooltip::new(tr("config-limit-max")),
+            ));
+        });
+    let allowed: Vec<String> = limits
+        .allowed
+        .iter()
+        .map(|a| show_number(&s.units, kind, *a))
+        .collect();
+    b.spawn((Name::new(format!("{config}-allowed")), row()))
+        .with_children(|r| {
+            label(r, "config-limit-allowed");
+            r.spawn((
+                ConfigRole::Allowed(id),
+                field(
+                    format!("{config}-allowed-values"),
+                    allowed.join("; "),
+                    OUT_TYPE_W + OUT_GAP + cell_w,
+                ),
+                Tooltip::new(tr("config-limit-allowed-tooltip")),
+            ));
+        });
+}
+
+/// A Value's value as the table shows it ("12 mm", "30 deg", "2.5").
+pub(crate) fn show_number(units: &Units, kind: cfg::ValueKind, x: f64) -> String {
+    match kind {
+        cfg::ValueKind::Number => {
+            let s = format!("{x:.6}");
+            let s = s.trim_end_matches('0').trim_end_matches('.');
+            if s == "-0" { "0".into() } else { s.to_string() }
+        }
+        k => units.with_unit(x, k.quantity()),
+    }
 }
 
 /// Configuration `k`'s heading: its name (clicked: shown; double-clicked: renamed), a ✓ on the
@@ -1252,6 +1360,17 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
             return;
         };
         match role {
+            ConfigRole::Pick(input) => {
+                let Some(x) =
+                    config_of(world, element).and_then(|(c, _)| match &c.input(input)?.kind {
+                        InputKind::Value { limits, .. } => limits.allowed.get(index).copied(),
+                        _ => None,
+                    })
+                else {
+                    return;
+                };
+                show_value(world, element, input, cfg::InputValue::Number(x));
+            }
             ConfigRole::Kind(input) => {
                 let Some(k) = cfg::ValueKind::ALL.get(index).copied() else {
                     return;
@@ -1407,7 +1526,14 @@ fn commit_on_blur(
         .take(16)
         .find_map(|e| q_element.get(e).ok().map(|c| c.0));
     if let (
-        Some(role @ (ConfigRole::OutputName(..) | ConfigRole::Value(_) | ConfigRole::Cell(..))),
+        Some(
+            role @ (ConfigRole::OutputName(..)
+            | ConfigRole::Value(_)
+            | ConfigRole::Cell(..)
+            | ConfigRole::Min(_)
+            | ConfigRole::Max(_)
+            | ConfigRole::Allowed(_)),
+        ),
         Some(element),
     ) = (role, element)
     {
@@ -1465,6 +1591,9 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
                 }
             }
         }
+        ConfigRole::Min(input) | ConfigRole::Max(input) | ConfigRole::Allowed(input) => {
+            commit_limits(world, element, &role, input, &value);
+        }
         // An output's value in a configuration: a property's text as typed (empty: not
         // set), an expression with a bare number taking the unit.
         ConfigRole::Cell(input, j, row) => {
@@ -1504,6 +1633,87 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
         }
         _ => {}
     }
+}
+
+/// Sets a Value's minimum, maximum or allowed values from `value` as typed (empty: none; the
+/// allowed values split at `;`, or at `,` where there is no `;`). The default moves into them.
+fn commit_limits(
+    world: &mut World,
+    element: ElementId,
+    role: &ConfigRole,
+    input: ConfigInputId,
+    value: &str,
+) {
+    let Some(kind) = config_of(world, element).and_then(|(c, _)| match c.input(input)?.kind {
+        InputKind::Value { kind, .. } => Some(kind),
+        _ => None,
+    }) else {
+        return;
+    };
+    let units = world.resource::<ActiveDocument>().doc.units;
+    let eval = |t: &str| {
+        units
+            .eval(t.trim(), kind.quantity())
+            .map_err(|e| e.to_string())
+    };
+    let parsed: Result<(Option<f64>, Vec<f64>), String> = match role {
+        ConfigRole::Allowed(_) => {
+            let sep = if value.contains(';') { ';' } else { ',' };
+            value
+                .split(sep)
+                .filter(|p| !p.trim().is_empty())
+                .map(eval)
+                .collect::<Result<Vec<_>, _>>()
+                .map(|v| (None, v))
+        }
+        _ if value.trim().is_empty() => Ok((None, Vec::new())),
+        _ => eval(value).map(|x| (Some(x), Vec::new())),
+    };
+    let (one, list) = match parsed {
+        Ok(x) => x,
+        Err(err) => {
+            toast(world, err);
+            world.resource_mut::<ActiveDocument>().set_changed();
+            return;
+        }
+    };
+    edit_config(world, element, "Edit configuration limits", |c, _| {
+        let Some(InputKind::Value {
+            limits, default, ..
+        }) = c.input_mut(input).map(|i| &mut i.kind)
+        else {
+            return false;
+        };
+        let before = limits.clone();
+        match role {
+            ConfigRole::Min(_) => limits.min = one,
+            ConfigRole::Max(_) => limits.max = one,
+            _ => limits.allowed = list.clone(),
+        }
+        if *limits == before {
+            return false;
+        }
+        *default = into_limits(limits, *default);
+        true
+    });
+    // (Shown again as it was when the edit was refused.)
+    world.resource_mut::<ActiveDocument>().set_changed();
+}
+
+/// `x`, or the nearest value the limits allow.
+fn into_limits(limits: &cfg::ValueLimits, x: f64) -> f64 {
+    let x = match (limits.min, limits.max) {
+        (Some(lo), Some(hi)) if lo <= hi => x.clamp(lo, hi),
+        (Some(lo), _) => x.max(lo),
+        (_, Some(hi)) => x.min(hi),
+        _ => x,
+    };
+    limits
+        .allowed
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
+        .unwrap_or(x)
 }
 
 // ---------------------------------------------------------------------------------------------

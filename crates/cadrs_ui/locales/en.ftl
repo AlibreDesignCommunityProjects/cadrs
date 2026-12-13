@@ -8163,6 +8163,13 @@ node-view-input-value = Input Value
 node-view-output-name = name
 node-view-output-type = type
 node-view-output-value = value
+# A Value input's limits, under its row in the Configuration panel and the node: a range (from, to) and a list of the only values allowed; empty fields mean no limit.
+config-limit-range = limits
+config-limit-min = Minimum (empty: none)
+config-limit-max = Maximum (empty: none)
+config-limit-none = none
+config-limit-allowed = allowed
+config-limit-allowed-tooltip = The only values allowed, separated by ; (empty: any value within the limits)
 # Tooltip of a configuration's heading in an input node.
 node-view-show-configuration = Show this configuration (double-click to rename)
 # An input node's button: a new output (a row, a value per configuration, wired out on the right).

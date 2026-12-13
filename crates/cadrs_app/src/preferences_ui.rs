@@ -53,6 +53,7 @@ impl Plugin for PreferencesPlugin {
             );
         crate::preferences_dialog::plugin(app);
         crate::part_numbering::plugin(app);
+        crate::copy_part_numbers::plugin(app);
         crate::auto_export::plugin(app);
     }
 }

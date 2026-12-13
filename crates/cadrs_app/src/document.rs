@@ -32,8 +32,8 @@ use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui_widgets::popover::PopoverSide;
 use cadrs_core::commands::{
-    AddElement, DeleteElement, DeleteFeature, DuplicateElement, NewElementKind, RenameDocument,
-    RenameElement, RenameFeature,
+    AddElement, DeleteElement, DeleteFeature, NewElementKind, RenameDocument, RenameElement,
+    RenameFeature,
 };
 use cadrs_core::{ElementId, FeatureId};
 use cadrs_ui::Button;
@@ -4076,16 +4076,7 @@ fn on_tab_menu_action(
             commands.queue(move |w: &mut World| crate::collab::locks::lock(w, id, lock, take));
         }
         "tab-duplicate" => {
-            let new = ElementId::new();
-            if doc
-                .execute(&DuplicateElement {
-                    source: id,
-                    id: new,
-                })
-                .is_ok()
-            {
-                doc.set_active(new);
-            }
+            commands.queue(move |w: &mut World| crate::copy_part_numbers::duplicate_tab(w, id))
         }
         "tab-delete" if doc.execute(&DeleteElement { id }).is_ok() => {
             commands.queue(deleted_toast);

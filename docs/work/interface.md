@@ -26,6 +26,19 @@ keeps the tab only while the document is open).
 - **Open:** whether it is saved in the document (it then syncs to collaborators) or beside the
   preferences, as the tabs' arrangement is (default: beside the preferences).
 
+### ☐ A copy keeps per-configuration part numbers and an imported tab's numbers without asking
+Copying documents or a folder, and duplicating or pasting a tab, ask whether to give the copies
+new part numbers (`cadrs_app::copy_part_numbers`), but numbers kept per configuration
+(`Configuration::part_properties`, configuration table rows) stay as they are, and **+ ▸
+Import…** of a `.cadrs` file doesn't ask.
+
+- **Wanted:** the choice covers those numbers and that import.
+- **Done when:** a test copies a configured Part Studio with a number per configuration, chooses
+  new numbers, and every configuration's number differs from the original's.
+- **Known:** `cadrs_core::properties::numbered_owners` lists only the tabs' own numbers;
+  `RenumberParts` renumbers what it lists. The import goes through `tab_clipboard::paste_package`.
+- **Open:** whether an import should ask at all (default: yes, as Paste does).
+
 ### ◐ The graphics-trouble messages are untried on Windows' software renderer
 A start on a software renderer opens *No graphics card driver*, and a renderer out of memory
 ends in a message box, not a panic (issue #687, `cadrs_app::gpu_trouble`); neither has run on

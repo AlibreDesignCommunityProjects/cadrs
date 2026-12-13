@@ -279,9 +279,7 @@ pub fn paste(world: &mut World) {
 
 fn paste_copied(world: &mut World, copied: &CopiedTab) {
     match copied.kind {
-        Kind::Tab => {
-            paste_package(world, &copied.package);
-        }
+        Kind::Tab => paste_package_asking(world, copied),
         Kind::Features => paste_features(world, &copied.package),
     }
 }
@@ -312,6 +310,32 @@ fn paste_features(world: &mut World, package: &native::Package) {
         }
         Err(e) => crate::linked::error_toast(world, e.to_string()),
     }
+}
+
+/// **Paste** of a tab: asks about its part numbers first when it has some
+/// ([`crate::copy_part_numbers`]).
+fn paste_package_asking(world: &mut World, copied: &CopiedTab) {
+    let Some(doc) = world.get_resource::<ActiveDocument>() else {
+        return;
+    };
+    let package = &copied.package;
+    let Some(paste) = tab_package::paste(&doc.doc, &package.file.document, doc.active) else {
+        return;
+    };
+    // The files its features read (imports, pictures): saved with this document from now on.
+    for (_, bytes) in &package.assets {
+        cadrs_core::blobs::insert(bytes.clone());
+    }
+    let tabs = paste.command.elements.iter().map(|e| e.id).collect();
+    crate::copy_part_numbers::add_tabs(
+        world,
+        "paste-tab",
+        paste_label(copied),
+        cadrs_ui::i18n::tr("common-paste"),
+        paste.command,
+        tabs,
+        paste.open,
+    );
 }
 
 /// Adds a package's tabs to the open document (one undo step) and opens the first. Returns how

@@ -432,7 +432,8 @@ the total quantity and mass), **Reset sort** and **Generate missing part numbers
 from your own running number. It is shared by every document you number and kept between
 sessions, so a number once given is never given again, in this document or another, even if
 the part it went to is deleted or the step is undone. In a document, a number already on one of
-its parts is skipped.
+its parts is skipped. **Generate next part number** on a part or assembly that already has a
+number asks before it overwrites it.
 
 Preferences › Assembly › **Part numbers** sets how a number is written: a prefix and a suffix for
 parts (and an assembly's items), another pair for assemblies, and how many digits the running
@@ -440,6 +441,11 @@ number is padded to (0 for none). Leave a prefix or suffix empty for none, so `1
 `PRT-001042`, `001042-A` and `ASM-001042-A` are all possible. **Next number** is where the running
 number goes on from: raise it to start at a number of your own, but it can't be lowered. The
 scheme is yours, on your computer: the people you share a document with number from their own.
+
+Copying documents or a folder on the documents page, or duplicating or pasting a Part Studio or
+Assembly tab, whose parts or assemblies have part numbers asks what to do with them: **Generate new part numbers** gives each copy the next number, as **Generate next part
+number** would; **Keep them as they are** leaves the copies with the originals' numbers, and
+warns that duplicates will be created. Numbers kept per configuration are not changed.
 
 ## Large assemblies
 

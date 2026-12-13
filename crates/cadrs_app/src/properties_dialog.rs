@@ -786,8 +786,21 @@ fn add_property(world: &mut World) {
     spawn(world);
 }
 
-/// Generate: the document's next free sequential part number, into the field (saved with Save).
+/// Generate: the document's next free sequential part number, into the field (saved with Save),
+/// after asking when the field has one.
 fn generate_part_number(world: &mut World) {
+    let current = read_draft(world)
+        .get("props-part-number")
+        .map(|n| n.trim().to_string())
+        .unwrap_or_default();
+    if current.is_empty() {
+        put_next_part_number(world);
+    } else {
+        crate::copy_part_numbers::ask_overwrite(world, &current, put_next_part_number);
+    }
+}
+
+fn put_next_part_number(world: &mut World) {
     let Some(s) = world.get_resource::<PropertiesSession>().cloned() else {
         return;
     };

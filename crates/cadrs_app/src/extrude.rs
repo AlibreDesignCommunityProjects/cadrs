@@ -264,9 +264,9 @@ const PRESELECTED_DEPTH: f64 = 5.0;
 
 /// What a new extrude takes from the selection.
 pub(crate) struct Preselected {
-    faces: Vec<FaceRef>,
-    regions: Vec<RegionRef>,
-    sketches: Vec<FeatureId>,
+    pub(crate) faces: Vec<FaceRef>,
+    pub(crate) regions: Vec<RegionRef>,
+    pub(crate) sketches: Vec<FeatureId>,
     /// Solid material lies right beyond every face and region, along its normal.
     blocked_out: bool,
     /// ... and right behind each, against it.

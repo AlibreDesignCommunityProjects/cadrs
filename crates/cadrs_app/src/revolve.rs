@@ -3,7 +3,8 @@
 //!
 //! 1. **Revolve** (the toolbar button after Extrude, or Shift+W) inserts "Revolve N" and opens
 //!    its dialog, the "Faces and sketch regions to revolve" field waiting for picks: sketch
-//!    regions, or a whole sketch from the feature list (PS1.6).
+//!    regions, or a whole sketch from the feature list (PS1.6). With these selected before
+//!    (a sketch just closed stays selected), it takes them and waits for the axis.
 //! 2. The **Revolve axis** field takes a sketch line (a construction centreline) or circle, a
 //!    straight or circular part edge, or a cylindrical or conical face (PS7.2).
 //! 3. The revolve type: **Full** (the default), **Blind** (an angle, with a flip arrow and a
@@ -81,6 +82,16 @@ pub fn begin_revolve(world: &mut World) {
     {
         return;
     }
+    // Sketches, sketch regions and planar faces selected before are what it revolves.
+    let mut revolve = RevolveFeature::default();
+    let picks = world.resource::<Selection>().0.clone();
+    let pre = crate::extrude::preselected(world, &picks);
+    let has_profile = pre.is_some();
+    if let Some(pre) = pre {
+        revolve.faces = pre.faces;
+        revolve.regions = pre.regions;
+        revolve.sketches = pre.sketches;
+    }
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
@@ -92,12 +103,15 @@ pub fn begin_revolve(world: &mut World) {
     if let Err(e) = doc.execute(&AddRevolve {
         element,
         feature,
-        revolve: RevolveFeature::default(),
+        revolve,
     }) {
         warn!("cannot insert a revolve: {e}");
         return;
     }
     crate::extrude::start_session(world, element, feature, true, mark, None);
+    if has_profile && let Some(mut s) = world.get_resource_mut::<ExtrudeSession>() {
+        s.field = ExtrudeField::Axis;
+    }
 }
 
 /// Opens an existing revolve for editing (double-click in the feature list, or Edit).

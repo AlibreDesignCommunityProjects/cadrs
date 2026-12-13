@@ -358,21 +358,37 @@ pub(crate) fn preselected(world: &World, picks: &[Pick]) -> Option<Preselected> 
 /// Whether switching the open extrude to `to` should flip its direction (#72): a Remove cuts
 /// into material and an Add or New grows away from it. Switching to Remove flips when there is
 /// no material ahead of the profiles but some behind them (the parts on screen are the ones
-/// before an Add or New, whose body is the separate preview); back to New or Add, when there is
-/// none behind them (what a Remove cuts ahead is gone from the parts on screen; what is behind
-/// is as it was).
+/// before an Add, whose body is the separate preview; a New's own body is left out); back to New
+/// or Add, when there is none behind them (what a Remove cuts ahead is gone from the parts on
+/// screen; what is behind is as it was).
 pub(crate) fn op_flips(world: &World, e: &ExtrudeFeature, to: BooleanOp) -> bool {
     let grows = |op| matches!(op, BooleanOp::New | BooleanOp::Add);
     let (cuts_now, cuts_next) = (e.op == BooleanOp::Remove, to == BooleanOp::Remove);
     if !((grows(e.op) && cuts_next) || (cuts_now && grows(to))) {
         return false;
     }
-    let (Some(s), Some(cache)) = (
-        world.get_resource::<ExtrudeSession>(),
-        world.get_resource::<PartCache>(),
-    ) else {
+    let Some((behind, ahead)) = material_sides(world, e) else {
         return false;
     };
+    if cuts_next { behind && !ahead } else { !behind }
+}
+
+/// Turns a Remove that got its first profile toward the material: flipped when there is none
+/// ahead of the profiles but some behind them. `was_empty`: it had no profile before.
+fn aim_cut(world: &World, was_empty: bool, e: &mut ExtrudeFeature) {
+    if !was_empty || e.op != BooleanOp::Remove || e.is_empty() {
+        return;
+    }
+    if material_sides(world, e).is_some_and(|(behind, ahead)| behind && !ahead) {
+        e.flip = !e.flip;
+    }
+}
+
+/// Whether there is solid material behind and ahead of the open extrude's profiles, along its
+/// direction (after its flip), in the parts on screen other than its own New body.
+fn material_sides(world: &World, e: &ExtrudeFeature) -> Option<(bool, bool)> {
+    let s = world.get_resource::<ExtrudeSession>()?;
+    let cache = world.get_resource::<PartCache>()?;
     let doc = world.get_resource::<ActiveDocument>();
     let v = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
     // A point on each profile.
@@ -398,7 +414,9 @@ pub(crate) fn op_flips(world: &World, e: &ExtrudeFeature, to: BooleanOp) -> bool
             .parts
             .iter()
             .filter(|q| {
-                q.kind == cadrs_core::PartKind::Solid && q.solid.faces.len() <= HUGE_PART_FACES
+                q.kind == cadrs_core::PartKind::Solid
+                    && q.feature != s.feature
+                    && q.solid.faces.len() <= HUGE_PART_FACES
             })
             .any(|q| inside(&q.solid, at))
     };
@@ -408,12 +426,7 @@ pub(crate) fn op_flips(world: &World, e: &ExtrudeFeature, to: BooleanOp) -> bool
             .iter()
             .any(|p| (0..16).any(|i| solid(*p + d * (0.05 * 2f32.powi(i)))))
     };
-    let behind = along(-dir);
-    if cuts_next {
-        behind && !along(dir)
-    } else {
-        !behind
-    }
+    Some((along(-dir), along(dir)))
 }
 
 /// True if `p` is inside the closed mesh of `s`: an odd number of its triangles across a ray
@@ -734,6 +747,7 @@ fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
     // their curves, like the two halves of a circle a line cuts).
     let same =
         |x: &RegionRef| x.sketch == sketch && x.curves == r.curves && region.contains(x.seed);
+    let was_empty = e.is_empty();
     let label = if let Some(i) = e.regions.iter().position(same) {
         e.regions.remove(i);
         format!("Deselect Face of {name}")
@@ -741,6 +755,7 @@ fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
         e.regions.push(r);
         format!("Select Face of {name}")
     };
+    aim_cut(world, was_empty, &mut e);
     set_params(world, e, label);
 }
 
@@ -847,6 +862,7 @@ fn take_pick_inner(world: &mut World, field: ExtrudeField, pick: Pick) -> Option
         (ExtrudeField::Input, Pick::Face(_, face)) if !own(face.op) => {
             let (r, _) = picked.face?;
             let mut e = params(world)?;
+            let was_empty = e.is_empty();
             let label = if let Some(i) = e.faces.iter().position(|f| f.face == face) {
                 e.faces.remove(i);
                 "Deselect face"
@@ -854,6 +870,7 @@ fn take_pick_inner(world: &mut World, field: ExtrudeField, pick: Pick) -> Option
                 e.faces.push(r);
                 "Select face"
             };
+            aim_cut(world, was_empty, &mut e);
             set_params(world, e, label);
         }
         (ExtrudeField::UpTo | ExtrudeField::SecondUpTo, pick) => {
@@ -967,6 +984,7 @@ fn toggle_sketch(world: &mut World, sketch: FeatureId) {
         Some(f.name.clone())
     });
     let Some(name) = name else { return };
+    let was_empty = e.is_empty();
     let label = if let Some(i) = e.sketches.iter().position(|s| *s == sketch) {
         e.sketches.remove(i);
         format!("Deselect {name}")
@@ -976,6 +994,7 @@ fn toggle_sketch(world: &mut World, sketch: FeatureId) {
         e.sketches.push(sketch);
         format!("Select {name}")
     };
+    aim_cut(world, was_empty, &mut e);
     set_params(world, e, label);
 }
 

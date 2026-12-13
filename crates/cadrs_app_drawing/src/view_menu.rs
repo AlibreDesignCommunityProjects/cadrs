@@ -3,7 +3,7 @@
 //!
 //! - **Context menu** (right-click on a view): Show/Hide hidden lines, Tangent edges ▸ (Hidden,
 //!   Solid, Phantom), Show/Hide shaded view, Show threads (P3C.8), Show part intersections,
-//!   Display state ▸ (assemblies), Configuration ▸ (a configured Part Studio's,
+//!   Show/Hide trail lines (an exploded view's), Display state ▸ (assemblies), Configuration ▸ (a configured Part Studio's,
 //!   [`super::view_config`]); Create projected view, View properties…, Bring to front, Send
 //!   to back; Insert BOM (P3C.5); Switch to <referenced tab>, Move to sheet…, Align view
 //!   vertical, Align view horizontal, Suppress alignment with parent, Show/hide sketches…;
@@ -195,15 +195,31 @@ pub fn open_view_menu(world: &mut World, pos: Vec2, id: ViewId) {
             } else {
                 "drawing-view-menu-show-intersections"
             }),
+        ));
+    // Trail lines, for a view of an exploded view.
+    let menu = if matches!(
+        v.arrangement,
+        Some(cadrs_drawing::view::Arrangement::Exploded(_))
+    ) {
+        menu.item(MenuItem::new(
+            "view-menu-trails",
+            tr(if v.trails {
+                "drawing-view-menu-hide-trails"
+            } else {
+                "drawing-view-menu-show-trails"
+            }),
         ))
-        .item(
-            MenuItem::new(
-                "view-menu-display-state",
-                tr("drawing-view-menu-display-state"),
-            )
-            .disabled(true)
-            .submenu(vec![]),
-        );
+    } else {
+        menu
+    };
+    let menu = menu.item(
+        MenuItem::new(
+            "view-menu-display-state",
+            tr("drawing-view-menu-display-state"),
+        )
+        .disabled(true)
+        .submenu(vec![]),
+    );
     let has_config = config.is_some();
     let menu = match config {
         Some(c) => menu.item(c),
@@ -409,6 +425,19 @@ pub(super) fn view_menu_action(w: &mut World, id: ViewId, item: &str) {
                 id,
                 if on { "Show threads" } else { "Hide threads" },
                 |v| v.threads = on,
+            );
+        }
+        "view-menu-trails" => {
+            let on = !v.trails;
+            set_view(
+                w,
+                id,
+                if on {
+                    "Show trail lines"
+                } else {
+                    "Hide trail lines"
+                },
+                |v| v.trails = on,
             );
         }
         "view-menu-remove-crop" => set_view(w, id, "Remove crop", |v| v.crop = None),

@@ -169,6 +169,10 @@ pub trait ViewModel {
     fn pictures(&self) -> &[crate::export::Picture] {
         &[]
     }
+    /// An exploded assembly view's trail lines, in the view's 2D frame.
+    fn trails(&self) -> &[Vec<[f64; 2]>] {
+        &[]
+    }
     /// The Chamfer feature with this id (P3C.8).
     fn chamfer(&self, _feature: &Uuid) -> Option<&ChamferInfo> {
         None

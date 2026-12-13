@@ -181,8 +181,24 @@ pub fn trails(
     t: f64,
     anchor: impl Fn(InstanceId) -> Vec3,
 ) -> Vec<Vec<Vec3>> {
+    trail_motions(asm, view, t)
+        .into_iter()
+        .filter_map(|(id, motions)| {
+            let start = asm.instance(id)?.pose.apply(anchor(id));
+            Some(motions.iter().map(|m| m.apply(start)).collect())
+        })
+        .collect()
+}
+
+/// The motions behind [`trails`]: for each step and instance, the moves (assembly coordinates,
+/// from where the instance is assembled) at the points of its trail.
+pub fn trail_motions(asm: &Assembly, view: &ExplodedView, t: f64) -> Vec<(InstanceId, Vec<Pose>)> {
     let mut out = Vec::new();
-    let mut poses: Vec<(InstanceId, Pose)> = asm.instances.iter().map(|i| (i.id, i.pose)).collect();
+    let mut moved: Vec<(InstanceId, Pose)> = asm
+        .instances
+        .iter()
+        .map(|i| (i.id, Pose::IDENTITY))
+        .collect();
     let fr = step_fractions(view.steps.len(), t);
     for (step, f) in view.steps.iter().zip(fr) {
         if f <= 0.0 {
@@ -193,18 +209,16 @@ pub fn trails(
             ExplodeMotion::Rotate { .. } => 16,
         };
         for id in &step.instances {
-            let Some(slot) = poses.iter_mut().find(|(i, _)| i == id) else {
+            let Some(slot) = moved.iter_mut().find(|(i, _)| i == id) else {
                 continue;
             };
-            let a = anchor(*id);
-            let line: Vec<Vec3> = (0..=samples)
+            let line: Vec<Pose> = (0..=samples)
                 .map(|k| {
                     slot.1
                         .then(&step.motion.pose(f * k as f64 / samples as f64))
-                        .apply(a)
                 })
                 .collect();
-            out.push(line);
+            out.push((*id, line));
             slot.1 = slot.1.then(&step.motion.pose(f));
         }
     }

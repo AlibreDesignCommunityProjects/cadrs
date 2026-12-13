@@ -82,6 +82,9 @@ pub struct ViewGeometry {
     /// The pictures on the parts seen square-on (a derived board's layout, an Image feature),
     /// drawn under the lines.
     pub pictures: Vec<cadrs_drawing::export::Picture>,
+    /// An exploded assembly view's trail lines (#267), in the view's 2D frame.
+    #[serde(default)]
+    pub trails: Vec<Vec<[f64; 2]>>,
 }
 
 impl ViewModel for ViewGeometry {
@@ -111,6 +114,9 @@ impl ViewModel for ViewGeometry {
     }
     fn pictures(&self) -> &[cadrs_drawing::export::Picture] {
         &self.pictures
+    }
+    fn trails(&self) -> &[Vec<[f64; 2]>] {
+        &self.trails
     }
 }
 

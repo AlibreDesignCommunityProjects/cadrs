@@ -2,7 +2,7 @@
 //! [`cadrs_core::configuration`]).
 //!
 //! - **The Configuration panel** (the tab bar's `panel-configuration`, icon `configurations`;
-//!   Part Studios only) docks beside the viewport. **Add input** adds a **List** or a
+//!   Part Studios only) docks beside the viewport. **Add input** adds a **List**, a **Value** or a
 //!   **Checkbox**, its name open for editing. Each input has its title (a menu: **Rename**,
 //!   **Move up**, **Move down**, **Delete**, and for a Checkbox **Checked by default**) and its
 //!   configuration table, the same one the node view's input nodes show

@@ -927,3 +927,84 @@ fn assembly_views_show_exploded_views_and_named_positions() {
     assert_ne!(a2, a1);
     assert_eq!(r2, r1);
 }
+
+/// #267: an assembly view of an exploded view draws each moved instance's trail line, from the
+/// middle of its parts as assembled to where they are exploded, chain-dashed and hidden where
+/// parts are in front of it; hiding them, or a view as assembled, draws none.
+#[test]
+fn exploded_assembly_views_draw_trail_lines() {
+    use cadrs_core::assembly::explode::{
+        ExplodeMotion, ExplodeStep, ExplodedView, ExplodedViewId, SetExplodedView,
+    };
+    use cadrs_drawing::view::{Arrangement, LineKind, trail_lines};
+    let mut doc = ex2_doc();
+    let mut h = History::default();
+    let exploded = ExplodedViewId::from_u128(0xe2);
+    let mut view = ExplodedView::new(exploded, "Exploded view 1");
+    view.steps.push(ExplodeStep {
+        instances: vec![ua::CENTRE_BLOCK],
+        motion: ExplodeMotion::Translate {
+            direction: [0.0, 0.0, -1.0],
+            distance: 100.0,
+        },
+    });
+    h.execute(
+        &mut doc,
+        &SetExplodedView {
+            element: ua::ASSEMBLY,
+            view,
+        },
+    )
+    .unwrap();
+    let state = AssemblyState::of(&doc, ua::ASSEMBLY).unwrap();
+    let shown = state.arranged(Some(Arrangement::Exploded(exploded.0)));
+    assert_eq!(shown.trails.len(), 1);
+    assert!(shown.trails[0].occurrences.contains(&ua::CENTRE_BLOCK));
+    assert!(state.arranged(None).trails.is_empty());
+    let mut v = View::base(
+        ObjectRef {
+            element: ua::ASSEMBLY.0,
+            part: None,
+        },
+        NamedView::Front,
+        Scale::new(1, 2),
+        [100.0, 110.0],
+    );
+    v.arrangement = Some(Arrangement::Exploded(exploded.0));
+    let g = da::project(&state, &v).expect("it projects");
+    assert!(!g.trails.is_empty(), "{:?}", g.trails);
+    // Straight down (Front: model z is the view's y), hidden inside the block at both ends and
+    // where the lower yoke is in front: visible over less than its 100 mm. (Up, the upper yoke
+    // hides all of it.)
+    let x = g.trails[0][0][0];
+    let (mut y0, mut y1, mut len) = (f64::MAX, f64::MIN, 0.0);
+    for t in &g.trails {
+        for w in t.windows(2) {
+            assert!((w[0][0] - x).abs() < 1e-6 && (w[1][0] - x).abs() < 1e-6);
+            len += w[0][1] - w[1][1];
+            y0 = y0.min(w[1][1]);
+            y1 = y1.max(w[0][1]);
+        }
+    }
+    assert!(len > 1.0 && len < 99.0, "{len} {:?}", g.trails);
+    let lines = trail_lines(&v, &g.trails);
+    assert_eq!(lines.len(), g.trails.len());
+    assert_eq!(lines[0].kind, LineKind::Trail);
+    assert!(LineKind::Trail.pattern().is_some_and(|p| p.len() == 4));
+    // On the sheet at 1:2.
+    let span = |l: &cadrs_drawing::view::ViewLine| l.points[0][1] - l.points[l.points.len() - 1][1];
+    let sheet: f64 = lines.iter().map(span).sum();
+    assert!((sheet - len / 2.0).abs() < 1e-6, "{sheet} {len} {y0} {y1}");
+    let hidden = View {
+        trails: false,
+        ..v.clone()
+    };
+    assert!(trail_lines(&hidden, &g.trails).is_empty());
+    let assembled = View {
+        arrangement: None,
+        ..v.clone()
+    };
+    assert!(trail_lines(&assembled, &g.trails).is_empty());
+    // The export draws them on a layer of their own.
+    assert!(cadrs_drawing::export::Layer::Trail.linetype() == "CENTER");
+}

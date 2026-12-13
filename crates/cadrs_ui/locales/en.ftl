@@ -4257,6 +4257,8 @@ drawing-view-menu-hide-threads = Hide threads
 drawing-view-menu-show-threads = Show threads
 drawing-view-menu-hide-intersections = Hide part intersections
 drawing-view-menu-show-intersections = Show part intersections
+drawing-view-menu-hide-trails = Hide trail lines
+drawing-view-menu-show-trails = Show trail lines
 # Which parts an assembly view shows (not available yet).
 drawing-view-menu-display-state = Display state
 drawing-view-menu-create-projected = Create projected view

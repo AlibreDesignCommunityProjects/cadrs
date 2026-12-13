@@ -2825,6 +2825,8 @@ impl Rebuilder {
     ) -> Result<crate::views::ViewGeometry, String> {
         let mut out = crate::views::ViewGeometry::default();
         let mut moved: Vec<Part> = Vec::new();
+        // Each shown occurrence's bounds as placed, for the trail lines.
+        let mut boxes: HashMap<crate::assembly::InstanceId, ([f64; 3], [f64; 3])> = HashMap::new();
         let mut tris: Vec<crate::views::ShadedTriangle> = Vec::new();
         // Each triangle's body (its index in `bodies`), for `hide_occluded_pieces`.
         let mut owners: Vec<Option<usize>> = Vec::new();
@@ -2848,6 +2850,16 @@ impl Rebuilder {
                 };
                 let mut q = p.clone();
                 q.solid = Arc::new(crate::assembly::transform_solid(&p.solid, &o.pose)).into();
+                if !st.trails.is_empty() {
+                    let mut b = ([f64::MAX; 3], [f64::MIN; 3]);
+                    for v in &q.solid.positions {
+                        for k in 0..3 {
+                            b.0[k] = b.0[k].min(v[k]);
+                            b.1[k] = b.1[k].max(v[k]);
+                        }
+                    }
+                    boxes.insert(o.id, b);
+                }
                 // The triangles shade a shaded view, and give every assembly view the depths
                 // that check its edges' visibility (`hide_occluded_pieces`).
                 let shaded =
@@ -2903,6 +2915,25 @@ impl Rebuilder {
             return Err("The assembly has no parts to show".into());
         }
         let refs: Vec<&Part> = moved.iter().collect();
+        // Each trail ends at the middle of its instance's parts as exploded.
+        let mut grid: Option<TriGrid> = None;
+        for t in &st.trails {
+            let mut b = ([f64::MAX; 3], [f64::MIN; 3]);
+            for (lo, hi) in t.occurrences.iter().filter_map(|o| boxes.get(o)) {
+                for k in 0..3 {
+                    b.0[k] = b.0[k].min(lo[k]);
+                    b.1[k] = b.1[k].max(hi[k]);
+                }
+            }
+            if b.0[0] > b.1[0] {
+                continue;
+            }
+            let mid = [0, 1, 2].map(|k| (b.0[k] + b.1[k]) / 2.0);
+            let occ = grid.get_or_insert_with(|| TriGrid::new(&tris));
+            for l in t.polylines(mid) {
+                out.trails.extend(visible_trail(&l, &req.frame, &tris, occ));
+            }
+        }
         out.bounds = crate::views::mesh_bounds(&refs, &req.frame);
         // (Only solids are here: a mesh part, such as a board's component, has no body to move.)
         if req.cut.is_none() {
@@ -7103,6 +7134,125 @@ pub(crate) fn project_assembly_view(
     };
     submit(job);
     rx
+}
+
+/// The triangles' 2D boxes in a grid of 2 mm cells.
+struct TriGrid {
+    lo: [f64; 2],
+    hi: [f64; 2],
+    n: [usize; 2],
+    cells: Vec<Vec<u32>>,
+}
+
+impl TriGrid {
+    const CELL: f64 = 2.0;
+
+    fn new(tris: &[crate::views::ShadedTriangle]) -> Self {
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in tris.iter().flat_map(|t| &t.points) {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        let n = [0, 1].map(|k| (((hi[k] - lo[k]) / Self::CELL).ceil() as usize).clamp(1, 2048));
+        let mut g = Self {
+            lo,
+            hi,
+            n,
+            cells: vec![Vec::new(); n[0] * n[1]],
+        };
+        for (i, t) in tris.iter().enumerate() {
+            let (mut a, mut b) = ([f64::MAX; 2], [f64::MIN; 2]);
+            for p in &t.points {
+                a = [a[0].min(p[0]), a[1].min(p[1])];
+                b = [b[0].max(p[0]), b[1].max(p[1])];
+            }
+            let (x0, y0) = g.index(a);
+            let (x1, y1) = g.index(b);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    g.cells[y * n[0] + x].push(i as u32);
+                }
+            }
+        }
+        g
+    }
+
+    fn index(&self, p: [f64; 2]) -> (usize, usize) {
+        let i = |k: usize| {
+            (((p[k] - self.lo[k]) / Self::CELL).floor().max(0.0) as usize).min(self.n[k] - 1)
+        };
+        (i(0), i(1))
+    }
+
+    /// The triangles whose boxes may hold `p`.
+    fn at(&self, p: [f64; 2]) -> &[u32] {
+        if self.cells.is_empty()
+            || p[0] < self.lo[0]
+            || p[0] > self.hi[0]
+            || p[1] < self.lo[1]
+            || p[1] > self.hi[1]
+        {
+            return &[];
+        }
+        let (x, y) = self.index(p);
+        &self.cells[y * self.n[0] + x]
+    }
+}
+
+/// The pieces of trail line `line` (assembly coordinates) that no triangle of `tris` covers
+/// nearer the eye, in the view's 2D frame, sampled every half millimetre.
+fn visible_trail(
+    line: &[[f64; 3]],
+    frame: &cadrs_kernel::ViewFrame,
+    tris: &[crate::views::ShadedTriangle],
+    grid: &TriGrid,
+) -> Vec<Vec<[f64; 2]>> {
+    use nalgebra::Point3;
+    let mut pts: Vec<Point3<f64>> = Vec::new();
+    for w in line.windows(2) {
+        let (a, b) = (Point3::from(w[0]), Point3::from(w[1]));
+        let n = (((b - a).norm() / 0.5).ceil() as usize).clamp(1, 2000);
+        pts.extend((0..n).map(|k| a + (b - a) * (k as f64 / n as f64)));
+    }
+    if let Some(l) = line.last() {
+        pts.push(Point3::from(*l));
+    }
+    let hidden = |p: &Point3<f64>| {
+        let q = frame.to_2d(p);
+        let depth = frame.depth(p);
+        grid.at([q.x, q.y]).iter().any(|&i| {
+            let t = &tris[i as usize];
+            let [a, b, c] = t.points;
+            let det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+            if det.abs() < 1e-14 {
+                return false;
+            }
+            let l1 = ((b[1] - c[1]) * (q.x - c[0]) + (c[0] - b[0]) * (q.y - c[1])) / det;
+            let l2 = ((c[1] - a[1]) * (q.x - c[0]) + (a[0] - c[0]) * (q.y - c[1])) / det;
+            let l3 = 1.0 - l1 - l2;
+            l1 >= 0.0
+                && l2 >= 0.0
+                && l3 >= 0.0
+                && l1 * t.depths[0] + l2 * t.depths[1] + l3 * t.depths[2] < depth - 0.05
+        })
+    };
+    let mut out: Vec<Vec<[f64; 2]>> = Vec::new();
+    let mut run: Vec<[f64; 2]> = Vec::new();
+    for p in &pts {
+        if hidden(p) {
+            if run.len() >= 2 {
+                out.push(std::mem::take(&mut run));
+            }
+            run.clear();
+        } else {
+            let q = frame.to_2d(p);
+            run.push([q.x, q.y]);
+        }
+    }
+    if run.len() >= 2 {
+        out.push(run);
+    }
+    out
 }
 
 /// A triangle's corners (f32, assembly coordinates).

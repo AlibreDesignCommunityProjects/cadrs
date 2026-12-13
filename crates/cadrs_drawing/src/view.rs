@@ -314,6 +314,9 @@ pub struct View {
     /// An assembly view shown exploded or in a named position (#267); `None`: as assembled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrangement: Option<Arrangement>,
+    /// An exploded view's trail lines shown.
+    #[serde(default = "crate::yes")]
+    pub trails: bool,
     /// A section view's cutting line (drawn on its parent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<crate::view_kinds::SectionLine>,
@@ -375,6 +378,7 @@ impl View {
             threads: false,
             flat: None,
             arrangement: None,
+            trails: true,
         }
     }
 
@@ -711,6 +715,8 @@ pub enum LineKind {
     Phantom,
     /// Sketches shown over the view (D7.4).
     Sketch,
+    /// An exploded assembly view's trail lines: chain (dash-dot), thin.
+    Trail,
 }
 
 impl LineKind {
@@ -728,6 +734,7 @@ impl LineKind {
         match self {
             LineKind::Hidden => Some(&[2.0, 0.8]),
             LineKind::Phantom => Some(&[4.0, 0.8, 0.8, 0.8, 0.8, 0.8]),
+            LineKind::Trail => Some(&crate::annotation::CHAIN),
             _ => None,
         }
     }
@@ -798,6 +805,31 @@ pub fn view_lines(view: &View, hlr: &Hlr) -> Vec<ViewLine> {
     merge_collinear(out)
 }
 
+/// The trail lines of `view` (sheet mm) from its model's `trails` (the view's 2D frame), when
+/// it shows an exploded view with its trail lines on.
+pub fn trail_lines(view: &View, trails: &[Vec<[f64; 2]>]) -> Vec<ViewLine> {
+    if !view.trails || !matches!(view.arrangement, Some(Arrangement::Exploded(_))) {
+        return Vec::new();
+    }
+    let clip = crate::view_kinds::view_clip(view);
+    let mut out = Vec::new();
+    for t in trails {
+        let pieces = if clip.is_empty() {
+            vec![t.clone()]
+        } else {
+            clip.apply(t)
+        };
+        for piece in pieces {
+            out.push(ViewLine {
+                kind: LineKind::Trail,
+                points: piece.iter().map(|p| view.to_sheet(*p)).collect(),
+                edge: usize::MAX,
+            });
+        }
+    }
+    out
+}
+
 /// Straight lines that lie on one line are drawn once: overlapping or touching pieces of one kind
 /// merge (so a dashed line's pattern runs on without restarting where two hidden edges meet or
 /// overlap), and a lower kind is trimmed where a higher one covers it: visible (and solid
@@ -809,7 +841,7 @@ fn merge_collinear(lines: Vec<ViewLine>) -> Vec<ViewLine> {
         LineKind::Tangent => Some(1),
         LineKind::Hidden => Some(2),
         LineKind::Phantom => Some(3),
-        LineKind::Sketch => None,
+        LineKind::Sketch | LineKind::Trail => None,
     };
     // Groups of straight lines on one carrier: (point on it, unit direction), with each line's
     // interval along it.

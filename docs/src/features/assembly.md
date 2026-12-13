@@ -326,7 +326,8 @@ moved apart in steps. Constraints and positions stay as they are.
 - Or drag an arrow of the triad at the selected instances.
 - **Done** ends the editing; click a view's row to show it, and again to put the assembly back.
 - The slider plays the steps from **Assembled** to **Exploded**, and **Trail lines** draws each
-  moved instance's path.
+  moved instance's path as a dash-dot line, from the middle of its parts as assembled; parts in
+  front of a line hide it.
 
 An exploded view only changes what is shown. X, Y and Z are the assembly's axes, and releasing
 a dragged arrow adds the step. The steps play one after another, each starting where the steps

@@ -56,8 +56,12 @@ impl Plugin for ExplodePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ExplodeUi>()
             .gizmo_group::<TrailGizmos>()
+            .gizmo_group::<TriadGizmos>()
             .add_systems(Startup, |mut store: ResMut<GizmoConfigStore>| {
+                // Trails depth-tested on the main pass: the parts in front hide them.
                 let (c, _) = store.config_mut::<TrailGizmos>();
+                c.line.width = 2.0;
+                let (c, _) = store.config_mut::<TriadGizmos>();
                 c.line.width = 2.0;
                 c.depth_bias = -1.0;
                 c.render_layers =
@@ -91,9 +95,13 @@ impl Plugin for ExplodePlugin {
     }
 }
 
-/// Trail lines and the explode triad: over the model.
+/// Trail lines: behind the parts in front of them.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct TrailGizmos;
+
+/// The explode triad: over the model.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct TriadGizmos;
 
 /// The step being made or changed.
 #[derive(Debug, Clone, PartialEq)]
@@ -1431,29 +1439,43 @@ struct ExplodeDraw {
     scale: f32,
 }
 
-fn draw(d: Option<Res<ExplodeDraw>>, mut gz: Gizmos<TrailGizmos>) {
+fn draw(d: Option<Res<ExplodeDraw>>, mut gz: Gizmos<TrailGizmos>, mut triad: Gizmos<TriadGizmos>) {
     let Some(d) = d else { return };
+    // Dash-dot (screen px at the view's scale), running on along each polyline.
+    let pattern = [12.0, 4.0, 2.0, 4.0].map(|p| p * d.scale);
     for (pts, col) in &d.lines {
-        // Dashed, as Onshape draws its trail lines.
+        let (mut k, mut left) = (0, pattern[0]);
         for w in pts.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            let v = b - a;
-            let n = (v.length() / (6.0 * d.scale)).ceil().max(1.0) as usize;
-            for k in (0..n).step_by(2) {
-                let s0 = k as f32 / n as f32;
-                let s1 = ((k + 1) as f32 / n as f32).min(1.0);
-                gz.line(a + v * s0, a + v * s1, *col);
+            let (mut a, b) = (w[0], w[1]);
+            let mut rest = a.distance(b);
+            let dir = (b - a).normalize_or_zero();
+            for _ in 0..10_000 {
+                if rest <= 0.0 {
+                    break;
+                }
+                let step = left.min(rest);
+                let next = a + dir * step;
+                if k % 2 == 0 {
+                    gz.line(a, next, *col);
+                }
+                a = next;
+                rest -= step;
+                left -= step;
+                if left <= 0.0 {
+                    k = (k + 1) % pattern.len();
+                    left = pattern[k];
+                }
             }
         }
     }
     for (a, b, col) in &d.arrows {
-        gz.line(*a, *b, *col);
+        triad.line(*a, *b, *col);
         let dir = (*b - *a).normalize_or_zero();
         let side = dir.any_orthonormal_vector() * 5.0 * d.scale;
         let back = *b - dir * 12.0 * d.scale;
         let side2 = dir.cross(side);
         for q in [side, -side, side2, -side2] {
-            gz.line(*b, back + q, *col);
+            triad.line(*b, back + q, *col);
         }
     }
 }

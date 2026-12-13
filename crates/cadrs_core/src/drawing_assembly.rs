@@ -73,6 +73,9 @@ pub struct AssemblyState {
     /// each occurrence (#267): what a view with an [`cadrs_drawing::view::Arrangement`] shows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arrangements: Vec<Arranged>,
+    /// The trail lines of the exploded view shown ([`AssemblyState::arranged`]); empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trails: Vec<ArrangedTrail>,
 }
 
 /// An exploded view or named position of an assembly as a drawing keeps it.
@@ -84,6 +87,33 @@ pub struct Arranged {
     pub exploded: bool,
     /// The occurrences it moves, and where to.
     pub poses: Vec<(InstanceId, Pose)>,
+    /// An exploded view's trail lines, one for each instance it moves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trails: Vec<ArrangedTrail>,
+}
+
+/// How one top-level instance of an exploded view moves, for its trail lines (#267): the
+/// lines start at the middle of its occurrences, which the drawing's projection finds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArrangedTrail {
+    /// The part occurrences the instance carries.
+    pub occurrences: Vec<InstanceId>,
+    /// Its whole move, from assembled to exploded.
+    pub end: Pose,
+    /// Each step's moves at the points of its line (see
+    /// [`crate::assembly::explode::trail_motions`]).
+    pub paths: Vec<Vec<Pose>>,
+}
+
+impl ArrangedTrail {
+    /// The polylines (assembly coordinates) through `exploded`, the point where the line ends.
+    pub fn polylines(&self, exploded: [f64; 3]) -> Vec<Vec<[f64; 3]>> {
+        let start = self.end.inverse().apply(exploded);
+        self.paths
+            .iter()
+            .map(|p| p.iter().map(|m| m.apply(start)).collect())
+            .collect()
+    }
 }
 
 impl AssemblyState {
@@ -132,12 +162,39 @@ impl AssemblyState {
                 .map(|o| (o.id, o.pose))
                 .collect()
         };
+        let tops: Vec<(InstanceId, InstanceId)> = crate::assembly::structure::occurrences(doc, asm)
+            .into_iter()
+            .map(|o| (o.top, o.id))
+            .collect();
         for v in &asm.exploded_views {
+            let mut trails: Vec<(InstanceId, ArrangedTrail)> = Vec::new();
+            for (id, path) in crate::assembly::explode::trail_motions(asm, v, 1.0) {
+                let end = path.last().copied().unwrap_or_default();
+                match trails.iter_mut().find(|(i, _)| *i == id) {
+                    Some((_, t)) => {
+                        t.end = end;
+                        t.paths.push(path);
+                    }
+                    None => trails.push((
+                        id,
+                        ArrangedTrail {
+                            occurrences: tops
+                                .iter()
+                                .filter(|(top, _)| *top == id)
+                                .map(|(_, o)| *o)
+                                .collect(),
+                            end,
+                            paths: vec![path],
+                        },
+                    )),
+                }
+            }
             out.arrangements.push(Arranged {
                 id: v.id.0,
                 name: v.name.clone(),
                 exploded: true,
                 poses: moved(crate::assembly::explode::exploded_poses(asm, v, 1.0)),
+                trails: trails.into_iter().map(|(_, t)| t).collect(),
             });
         }
         for p in &asm.named_positions {
@@ -146,6 +203,7 @@ impl AssemblyState {
                 name: p.name.clone(),
                 exploded: false,
                 poses: moved(p.poses.clone()),
+                trails: Vec::new(),
             });
         }
         Some(out)
@@ -161,6 +219,7 @@ impl AssemblyState {
             return std::borrow::Cow::Borrowed(self);
         };
         let mut out = self.clone();
+        out.trails = arr.trails.clone();
         for o in &mut out.occurrences {
             if let Some((_, p)) = arr.poses.iter().find(|(id, _)| *id == o.id) {
                 o.pose = *p;
@@ -316,6 +375,13 @@ pub fn assembly_hash(
         }
     }
     bytes.extend_from_slice(format!("{info:?}").as_bytes());
+    for t in &state.trails {
+        for m in t.paths.iter().flatten() {
+            for v in m.rotation.iter().flatten().chain(&m.translation) {
+                push_f(&mut bytes, *v);
+            }
+        }
+    }
     // (Exploded views and named positions are hashed one by one, for the views that show
     // them: [`source_of`].)
     if let Some(a) = doc.element(element).and_then(|e| e.assembly_model()) {

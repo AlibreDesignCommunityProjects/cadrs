@@ -285,7 +285,11 @@ impl History {
         // (Sketches on parts left for later, with the app's switch on.)
         let deferring = crate::parts::Deferring::enter();
         let listed = crate::assembly::placed::listed(doc);
-        if let Err(e) = cmd.apply(doc) {
+        let readers = crate::configuration::value_readers(doc);
+        if let Err(e) = cmd
+            .apply(doc)
+            .and_then(|()| crate::configuration::follow_value_edits(doc, &readers))
+        {
             before.restore(doc);
             drop(deferring);
             crate::parts::take_deferred();

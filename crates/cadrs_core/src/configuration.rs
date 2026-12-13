@@ -1522,6 +1522,202 @@ pub fn activate(
     Ok(())
 }
 
+/// The parameters that read a Value input's `#name` as a whole (a field typed `#Length`):
+/// (studio, parameter, input).
+pub fn value_readers(doc: &Document) -> Vec<(ElementId, ParamTarget, ConfigInputId)> {
+    let mut out = Vec::new();
+    for el in &doc.elements {
+        let values: Vec<&ConfigInput> = el
+            .configuration
+            .inputs
+            .iter()
+            .filter(|i| matches!(i.kind, InputKind::Value { .. }))
+            .collect();
+        if values.is_empty() {
+            continue;
+        }
+        let features = el.features();
+        for f in features {
+            for t in configurable(f) {
+                if matches!(t, ParamTarget::Suppressed { .. }) {
+                    continue;
+                }
+                if let Some(i) = values.iter().find(|i| is_bound(&t, &i.name, features)) {
+                    out.push((el.id, t, i.id));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The parameters of `features` that read `#name` as a whole.
+pub fn readers_of(features: &[Feature], name: &str) -> Vec<ParamTarget> {
+    features
+        .iter()
+        .flat_map(configurable)
+        .filter(|t| !matches!(t, ParamTarget::Suppressed { .. }) && is_bound(t, name, features))
+        .collect()
+}
+
+/// Whether the parameter `target` of `el` reads the input `input`'s `#name`.
+pub fn reads_input(el: &Element, target: &ParamTarget, input: ConfigInputId) -> bool {
+    el.configuration
+        .input(input)
+        .is_some_and(|i| is_bound(target, &i.name, el.features()))
+}
+
+/// After a command: a parameter that read a Value input (`readers`, from before it) and was
+/// typed over with a plain value gives that value to the input in the configuration shown and
+/// reads `#name` again, as a List's column does. A value outside the input's limits refuses the
+/// command.
+pub fn follow_value_edits(
+    doc: &mut Document,
+    readers: &[(ElementId, ParamTarget, ConfigInputId)],
+) -> Result<(), CommandError> {
+    let mut shown: Vec<(ElementId, ConfigValues)> = Vec::new();
+    for (element, target, input) in readers {
+        let Some(el) = doc.element(*element) else {
+            continue;
+        };
+        let Some(i) = el.configuration.input(*input) else {
+            continue;
+        };
+        let InputKind::Value { kind, .. } = i.kind else {
+            continue;
+        };
+        let features = el.features();
+        if is_bound(target, &i.name, features) {
+            continue;
+        }
+        let Some(CellValue::Expr(e)) = current(target, features, &[], &[]) else {
+            continue;
+        };
+        let Some(q) = target.quantity(features).filter(|q| kind.fits(*q)) else {
+            continue;
+        };
+        // Wired to something else (`#Length * 2`, another variable): left as typed.
+        if e.contains('#') {
+            continue;
+        }
+        let Ok(x) = doc.units.eval(&e, q) else {
+            continue;
+        };
+        // The value it shows: disconnected ([`ConnectValue`]), not edited.
+        if matches!(i.resolve_value(el.configuration.active.get(*input)),
+            Resolved::Number(v) if same_number(v, x))
+        {
+            continue;
+        }
+        let value = InputValue::Number(x);
+        i.check_value(&value).map_err(CommandError::Invalid)?;
+        let name = i.name.clone();
+        let k = match shown.iter().position(|(e, _)| e == element) {
+            Some(k) => k,
+            None => {
+                shown.push((*element, el.configuration.active.clone()));
+                shown.len() - 1
+            }
+        };
+        shown[k].1.set(*input, value);
+        if let Some(el) = doc.element_mut(*element)
+            && let ElementKind::PartStudio {
+                features,
+                suppressed,
+                ..
+            } = &mut el.kind
+        {
+            bind(target, &name, features, suppressed);
+        }
+    }
+    for (element, values) in shown {
+        activate(doc, element, &values)?;
+    }
+    Ok(())
+}
+
+/// Makes the parameter `target` read the Value input `input` (`#name`), the input taking the
+/// value it has now in the configuration shown (refused outside the input's limits); when it
+/// reads it already, it keeps the value it shows and no longer does.
+#[derive(Debug, Clone)]
+pub struct ConnectValue {
+    pub element: ElementId,
+    pub input: ConfigInputId,
+    pub target: ParamTarget,
+}
+
+impl Command for ConnectValue {
+    fn label(&self) -> String {
+        "Configure parameter".into()
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.element)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let units = doc.units;
+        let el = doc
+            .element(self.element)
+            .ok_or(CommandError::ElementNotFound(self.element))?;
+        let i = el
+            .configuration
+            .input(self.input)
+            .ok_or_else(|| CommandError::Invalid("no such configuration input".into()))?;
+        let InputKind::Value { kind, .. } = i.kind else {
+            return Err(CommandError::Invalid(format!("{} is not a Value", i.name)));
+        };
+        let name = i.name.clone();
+        let features = el.features();
+        let q = self
+            .target
+            .quantity(features)
+            .ok_or_else(|| CommandError::Invalid("no such parameter".into()))?;
+        if !kind.fits(q) {
+            return Err(CommandError::Invalid(format!(
+                "{name} is a {}; the parameter isn't",
+                kind.label()
+            )));
+        }
+        if is_bound(&self.target, &name, features) {
+            let x = match i.resolve_value(el.configuration.active.get(self.input)) {
+                Resolved::Number(x) => x,
+                _ => 0.0,
+            };
+            let value = CellValue::Expr(plain(x, q));
+            if let Some(el) = doc.element_mut(self.element)
+                && let ElementKind::PartStudio {
+                    features,
+                    suppressed,
+                    ..
+                } = &mut el.kind
+            {
+                unbind(&self.target, &value, features, suppressed, &units);
+            }
+            crate::commands::refresh_studio(doc, self.element);
+            return Ok(());
+        }
+        let Some(CellValue::Expr(e)) = current(&self.target, features, &[], &[]) else {
+            return Err(CommandError::Invalid("no such parameter".into()));
+        };
+        let x = units
+            .eval(&e, q)
+            .map_err(|_| CommandError::Invalid(format!("{e} is not a plain value")))?;
+        let value = InputValue::Number(x);
+        i.check_value(&value).map_err(CommandError::Invalid)?;
+        let mut values = el.configuration.active.clone();
+        values.set(self.input, value);
+        if let Some(el) = doc.element_mut(self.element)
+            && let ElementKind::PartStudio {
+                features,
+                suppressed,
+                ..
+            } = &mut el.kind
+        {
+            bind(&self.target, &name, features, suppressed);
+        }
+        activate(doc, self.element, &values)
+    }
+}
+
 /// Brings a studio's instances and mates up to its variables ([`assembly_targets::refresh`];
 /// `text`: its text columns' cells too, for the configuration it shows), and solves its mates
 /// again when something changed.

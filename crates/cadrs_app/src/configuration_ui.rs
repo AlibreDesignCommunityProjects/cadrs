@@ -956,7 +956,12 @@ pub fn configure_entries(el: &Element, feature: FeatureId) -> Option<MenuItem> {
         .filter(|(_, t)| !matches!(t, ParamTarget::Suppressed { .. }))
         .map(|(p, t)| {
             let label = param_label(t, el);
-            let by = c.param(t).map(|(i, _)| i.id);
+            let by = c.param(t).map(|(i, _)| i.id).or_else(|| {
+                c.inputs
+                    .iter()
+                    .find(|i| cfg::reads_input(el, t, i.id))
+                    .map(|i| i.id)
+            });
             if inputs.len() > 1 {
                 MenuItem::new(format!("feature-configure-{p}"), label)
                     .checked(by.is_some())
@@ -1057,8 +1062,30 @@ fn configure_target(
     target: ParamTarget,
     input: Option<usize>,
 ) {
-    // Configured already (by this input, or by any when none is named): removed.
     let named = input.and_then(|k| table_inputs(&el.configuration).get(k).map(|i| i.id));
+    // A Value input: the parameter reads its `#name` (or no longer does).
+    let value = named
+        .or_else(|| table_inputs(&el.configuration).first().map(|i| i.id))
+        .filter(|id| {
+            matches!(
+                el.configuration.input(*id).map(|i| &i.kind),
+                Some(InputKind::Value { .. })
+            )
+        });
+    if let Some(input) = value {
+        if run(
+            world,
+            &cfg::ConnectValue {
+                element,
+                input,
+                target,
+            },
+        ) {
+            *world.resource_mut::<SidePanel>() = SidePanel::Configuration;
+        }
+        return;
+    }
+    // Configured already (by this input, or by any when none is named): removed.
     if let Some((by, _)) = el.configuration.param(&target)
         && named.is_none_or(|i| i == by.id)
     {

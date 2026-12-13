@@ -2114,6 +2114,8 @@ sketch-connector-below = Pick a connector above the sketch in the feature list.
 sketch-disable-imprinting = Disable imprinting
 sketch-show-constraints = Show constraints
 sketch-show-expressions = Show expressions
+# A sketch option: each dimension's name before its value ("D2: 40"), the name Configure lists.
+sketch-show-names = Show dimension names
 sketch-show-errors = Show errors
 # The sketch dialog's status line: how much of the sketch the constraints and dimensions pin.
 sketch-status-fully-defined = Fully defined
@@ -8170,6 +8172,10 @@ config-limit-max = Maximum (empty: none)
 config-limit-none = none
 config-limit-allowed = allowed
 config-limit-allowed-tooltip = The only values allowed, separated by ; (empty: any value within the limits)
+# Under a Value input in the Configuration panel when no feature uses it yet; { $name } is the input's name.
+config-value-unused = Nothing uses #{ $name } yet: right-click a feature ▸ Configure ▸ a field ▸ { $name }, or type #{ $name } in the field. Typing a value in that field then sets { $name }, within its limits.
+# Under a Value input: the feature fields that use it ("Extrude 1 · Depth, Sketch 1 · D2").
+config-value-read-by = Used by { $list }. A value typed in these fields sets it, within its limits.
 # Tooltip of a configuration's heading in an input node.
 node-view-show-configuration = Show this configuration (double-click to rename)
 # An input node's button: a new output (a row, a value per configuration, wired out on the right).

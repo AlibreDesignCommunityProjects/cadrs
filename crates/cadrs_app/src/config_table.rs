@@ -30,7 +30,7 @@ use cadrs_core::configuration::{self as cfg, ConfigInput, Configuration, InputKi
 use cadrs_core::ids::{ConfigInputId, ConfigRowId};
 use cadrs_core::{ElementId, Feature};
 use cadrs_sketch::units::Units;
-use cadrs_ui::i18n::tr;
+use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::inline_edit::InlineEditHide;
 use cadrs_ui::menu::ContextMenuAnchor;
 use cadrs_ui::prelude::*;
@@ -688,6 +688,16 @@ fn spawn_limits(
         .iter()
         .map(|a| show_number(&s.units, kind, *a))
         .collect();
+    // What reads it, or how to make something read it.
+    let readers: Vec<String> = cfg::readers_of(s.features, &s.input.name)
+        .iter()
+        .map(|p| p.label(s.features, s.settings, &|_| String::new()))
+        .collect();
+    let hint = if readers.is_empty() {
+        tr_with("config-value-unused", &[("name", &s.input.name)])
+    } else {
+        tr_with("config-value-read-by", &[("list", &readers.join(", "))])
+    };
     b.spawn((Name::new(format!("{config}-allowed")), row()))
         .with_children(|r| {
             label(r, "config-limit-allowed");
@@ -701,6 +711,15 @@ fn spawn_limits(
                 Tooltip::new(tr("config-limit-allowed-tooltip")),
             ));
         });
+    b.spawn((
+        Name::new(format!("{config}-hint")),
+        t.text(hint, t.font_sm, FontWeight::NORMAL, t.muted_foreground),
+        Node {
+            max_width: Val::Px(name_w + OUT_TYPE_W + cell_w + 2.0 * OUT_GAP),
+            margin: UiRect::vertical(Val::Px(2.0)),
+            ..default()
+        },
+    ));
 }
 
 /// A Value's value as the table shows it ("12 mm", "30 deg", "2.5").

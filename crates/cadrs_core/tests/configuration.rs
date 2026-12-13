@@ -1337,3 +1337,73 @@ fn a_value_outside_its_limits_is_refused() {
         .is_err()
     );
 }
+
+/// #850: a field that reads a Value input, typed over, sets the input in the configuration
+/// shown (refused outside its limits) and keeps reading it; Configure connects and disconnects.
+#[test]
+fn a_field_reading_a_value_input_is_held_to_its_limits() {
+    use cadrs_core::configuration::{ConnectValue, Resolved, ValueKind, ValueLimits};
+    let mut d = Doc::new();
+    d.edit(|c| {
+        let mut i = ConfigInput::value("Thick", ValueKind::Length, 10.0);
+        if let InputKind::Value { limits, .. } = &mut i.kind {
+            *limits = ValueLimits {
+                min: Some(5.0),
+                max: Some(30.0),
+                allowed: Vec::new(),
+            };
+        }
+        c.inputs.push(i);
+    });
+    let id = d.input("Thick").id;
+    let shown = |d: &Doc| {
+        let i = d.input("Thick");
+        i.resolve_value(d.cfg().active.get(id))
+    };
+    // Configure ▸ Depth ▸ Thick: the field reads #Thick, which takes its 10 mm.
+    d.run(&ConnectValue {
+        element: d.el,
+        input: id,
+        target: depth_target(),
+    });
+    assert_eq!(d.depth().1, "#Thick");
+
+    d.set_depth("25 mm", 25.0);
+    assert_eq!(d.depth().1, "#Thick");
+    assert_eq!(shown(&d), Resolved::Number(25.0));
+    rel(d.volume(), AREA * 25.0 - HOLE_VOLUME);
+
+    let mut e = d
+        .studio()
+        .feature(PLATE)
+        .unwrap()
+        .extrude()
+        .unwrap()
+        .clone();
+    e.depth = 40.0;
+    e.depth_expr = "40 mm".into();
+    let r = d.h.execute(
+        &mut d.d,
+        &SetFeature {
+            element: d.el,
+            feature: PLATE,
+            kind: FeatureKind::Extrude(e),
+            label: "Edit Extrude 1".into(),
+        },
+    );
+    let err = r.unwrap_err().to_string();
+    assert!(err.contains("above the maximum"), "{err}");
+    assert_eq!(d.depth().1, "#Thick");
+    rel(d.volume(), AREA * 25.0 - HOLE_VOLUME);
+
+    // Configure again: no longer read; the field keeps 25 mm and takes any value.
+    d.run(&ConnectValue {
+        element: d.el,
+        input: id,
+        target: depth_target(),
+    });
+    assert_ne!(d.depth().1, "#Thick");
+    rel(d.depth().0, 25.0);
+    d.set_depth("40 mm", 40.0);
+    assert_eq!(shown(&d), Resolved::Number(25.0));
+}

@@ -1487,12 +1487,13 @@ fn draw_sketches(
             .iter()
             .flat_map(|(k, d)| {
                 let d = shown_dimension(sketch, k, d, draw.label_drag);
-                let text = crate::sketch_dimension::dimension_text_of(
+                let text = crate::sketch_dimension::dimension_text_shown(
                     sketch,
                     k,
                     &d,
                     &units.0,
                     settings.show_expressions,
+                    settings.show_names,
                 );
                 dimension_obstacles(sketch, &map, &d, &text)
             })
@@ -1720,12 +1721,13 @@ fn draw_sketches(
             };
             // The value being edited shows only in its box, which sits on the label (T3 judge:
             // the box must not leave half a value showing beside it).
-            let text = crate::sketch_dimension::dimension_text_of(
+            let text = crate::sketch_dimension::dimension_text_shown(
                 sketch,
                 k,
                 &d,
                 &units.0,
                 settings.show_expressions,
+                settings.show_names,
             );
             if let Some((center, half)) =
                 draw_dimension(sketch, &map, &d, text, style, &knock, &mut thin, &mut out)

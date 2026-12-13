@@ -34,6 +34,13 @@ the value is picked from a drop-down. A value outside the limits is refused, in 
 assembly instance and through MCP, and the configuration stays as it was; so are limits that
 the value shown or an instance's value breaks. The default moves into new limits.
 
+To make a feature use a Value input, right-click the feature in the list ▸ **Configure** ▸ the
+field (Depth, or a sketch's D1, D2…) ▸ the input; or type `#Length` (the input's name) in the
+field. The panel lists what uses each input under it. A value typed in such a field afterwards
+sets the input in the configuration shown, and is refused outside its limits. Picking the same
+entry again disconnects the field, which keeps its value. The sketch option **Show dimension
+names** shows each dimension's name (D1, D2…) beside its value.
+
 ### New, Add, Remove and Intersect
 
 Features that make solids (Extrude, Revolve, Sweep, Loft, and part patterns and mirrors) have a

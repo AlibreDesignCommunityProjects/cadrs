@@ -132,6 +132,22 @@ fn iso_from(eye: Vector3<f64>, up: Vector3<f64>) -> Frame3 {
 }
 
 impl Frame3 {
+    /// The frame of a model tab's named view (a saved camera, `cadrs_core::named_views`): its
+    /// azimuth and elevation (degrees, the direction from the focus toward the eye) and roll
+    /// (degrees about the line of sight), as the viewport's camera reads them.
+    pub fn from_camera(azimuth: f64, elevation: f64, roll: f64) -> Self {
+        let (az, el, roll) = (
+            azimuth.to_radians(),
+            elevation.to_radians(),
+            roll.to_radians(),
+        );
+        let back = Vector3::new(az.sin() * el.cos(), -az.cos() * el.cos(), el.sin());
+        let level = Vector3::new(az.cos(), az.sin(), 0.0);
+        let up = back.cross(&level);
+        let x = level * roll.cos() + up * roll.sin();
+        Self::new(a3(-back), a3(x))
+    }
+
     pub fn new(dir: [f64; 3], x: [f64; 3]) -> Self {
         let f = ViewFrame::new(v3(dir), v3(x));
         Self {
@@ -1042,6 +1058,22 @@ mod tests {
 
     fn close3(a: [f64; 3], b: [f64; 3]) -> bool {
         (v3(a) - v3(b)).norm() < 1e-9
+    }
+
+    #[test]
+    fn a_saved_camera_gives_the_frame_the_model_tab_shows() {
+        let cam = |az: f64, el: f64| Frame3::from_camera(az, el, 0.0);
+        assert!(cam(0.0, 0.0).same(&NamedView::Front.frame()));
+        assert!(cam(90.0, 0.0).same(&NamedView::Right.frame()));
+        assert!(cam(180.0, 0.0).same(&NamedView::Back.frame()));
+        assert!(cam(0.0, 90.0).same(&NamedView::Top.frame()));
+        assert!(cam(0.0, -90.0).same(&NamedView::Bottom.frame()));
+        let iso = cam(45.0, (1.0f64 / 3.0f64.sqrt()).asin().to_degrees());
+        assert!(iso.same(&NamedView::Isometric.frame()));
+        // A quarter turn of roll puts the front view's up (+Z) on sheet-right.
+        let rolled = Frame3::from_camera(0.0, 0.0, 90.0);
+        assert!(close3(rolled.dir, [0.0, 1.0, 0.0]));
+        assert!(close3(rolled.x, [0.0, 0.0, 1.0]));
     }
 
     #[test]

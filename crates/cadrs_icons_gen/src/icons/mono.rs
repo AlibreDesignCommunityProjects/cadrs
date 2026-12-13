@@ -994,6 +994,15 @@ pub fn part_studio() -> Vec<String> {
     els![cube(12.0, 10.5, 8.0), line(4.0, 21.0, 20.0, 21.0, "")]
 }
 
+pub fn part_studio_assembly() -> Vec<String> {
+    // A part on the bench beside a placed one.
+    els![
+        cube(9.0, 10.5, 6.5),
+        circle(18.5, 15.5, 2.5, "", ""),
+        line(3.0, 21.0, 21.0, 21.0, "")
+    ]
+}
+
 pub fn material_library() -> Vec<String> {
     // Books on a shelf.
     els![

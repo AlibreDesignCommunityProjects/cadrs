@@ -512,18 +512,6 @@ fn listed_tabs(doc: &cadrs_core::Document, s: &MoveSession) -> Vec<ElementId> {
 
 type SummaryKey = (Vec<ElementId>, Vec<(ElementId, bool)>, bool);
 
-fn tab_icon(el: &cadrs_core::Element) -> &'static str {
-    match el.kind {
-        ElementKind::PartStudio { .. } => "part-studio",
-        ElementKind::Assembly => "assembly",
-        ElementKind::Drawing(_) => "details",
-        ElementKind::PcbStudio(_) => "pcb-studio",
-        ElementKind::Render(_) => "render-studio",
-        ElementKind::CamStudio(_) => "cam-studio",
-        ElementKind::VariableStudio(_) => "variable-studio",
-    }
-}
-
 /// "N referenced tabs will be moved", Show / Hide details, and the tabs.
 fn sync_summary(world: &mut World, mut last: Local<Option<SummaryKey>>) {
     let Some(s) = world.get_resource::<MoveSession>().cloned() else {
@@ -625,7 +613,7 @@ fn sync_summary(world: &mut World, mut last: Local<Option<SummaryKey>>) {
                     Tooltip::new(tip),
                 ));
                 row.spawn((
-                    cadrs_ui::icon::icon(tab_icon(el), 15.0, t.tool_foreground),
+                    cadrs_ui::icon::icon(crate::tab_preview::tab_icon(el), 15.0, t.tool_foreground),
                     Pickable::IGNORE,
                 ));
                 row.spawn((

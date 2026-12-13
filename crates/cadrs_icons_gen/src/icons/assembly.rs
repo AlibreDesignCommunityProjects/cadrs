@@ -128,6 +128,13 @@ pub fn icons() -> Vec<Def> {
             .mono(super::mono::assembly_rigid),
         def("part-studio", Solid, "Part Studio", part_studio).mono(super::mono::part_studio),
         def(
+            "part-studio-assembly",
+            Solid,
+            "Part Studio with instances",
+            part_studio_assembly,
+        )
+        .mono(super::mono::part_studio_assembly),
+        def(
             "material-library",
             Solid,
             "Material library",
@@ -1122,6 +1129,16 @@ fn assembly_rigid() -> Vec<String> {
 fn part_studio() -> Vec<String> {
     let o = DOC_O;
     els![platform(o), tint_box(o, 1.5, 8.5, 1.5, 8.5, PZ, PZ + 7.0)]
+}
+
+fn part_studio_assembly() -> Vec<String> {
+    // The Part Studio's own part in accent, beside a placed instance in the ground colours.
+    let o = DOC_O;
+    els![
+        platform(o),
+        cylinder(o, 6.8, 3.2, PZ, PZ + 5.0, 2.1),
+        tint_box(o, 1.0, 5.8, 3.6, 9.0, PZ, PZ + 7.0)
+    ]
 }
 
 fn material_library() -> Vec<String> {

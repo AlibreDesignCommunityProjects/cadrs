@@ -36,9 +36,19 @@ impl Plugin for TabPreviewPlugin {
     }
 }
 
-/// A tab's icon.
+/// A tab's icon: a studio's says what it holds, its own parts, placed instances or both.
 pub fn tab_icon(el: &cadrs_core::Element) -> &'static str {
+    let places = el
+        .studio_assembly()
+        .is_some_and(|a| a.placed().next().is_some());
     match el.kind {
+        ElementKind::PartStudio { .. } | ElementKind::Assembly if places => {
+            if el.has_own_parts() {
+                "part-studio-assembly"
+            } else {
+                "assembly"
+            }
+        }
         ElementKind::PartStudio { .. } => "part-studio",
         ElementKind::Assembly => "assembly",
         ElementKind::Drawing(_) => "details",
@@ -520,4 +530,57 @@ fn show_preview(
                 }
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tab_icon;
+    use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose};
+    use cadrs_core::{Element, ElementId, Feature, FeatureId, FeatureKind, PartId, SketchFeature};
+
+    fn place(el: &mut Element) {
+        let source = InstanceSource::Part {
+            element: ElementId::new(),
+            part: PartId::new(FeatureId::new(), 0),
+        };
+        el.assembly_slot_mut()
+            .unwrap()
+            .instances
+            .push(Instance::new(InstanceId::new(), source, Pose::IDENTITY));
+    }
+
+    fn add_sketch(el: &mut Element) {
+        let kind = FeatureKind::Sketch(SketchFeature::new(None));
+        el.features_mut()
+            .unwrap()
+            .push(Feature::new(FeatureId::new(), "Sketch 1", kind));
+    }
+
+    #[test]
+    fn studio_icon_says_what_it_holds() {
+        let mut parts = Element::part_studio("Parts");
+        add_sketch(&mut parts);
+        assert_eq!(tab_icon(&parts), "part-studio");
+
+        let mut inserted = Element::part_studio("Inserted");
+        place(&mut inserted);
+        assert_eq!(tab_icon(&inserted), "assembly");
+
+        let mut both = Element::part_studio("Both");
+        add_sketch(&mut both);
+        place(&mut both);
+        assert_eq!(tab_icon(&both), "part-studio-assembly");
+
+        assert_eq!(tab_icon(&Element::assembly("Empty")), "assembly");
+        let mut legacy = Element::assembly("Legacy");
+        place(&mut legacy);
+        assert_eq!(tab_icon(&legacy), "assembly");
+    }
+
+    #[test]
+    fn studio_icons_exist() {
+        for name in ["part-studio", "assembly", "part-studio-assembly"] {
+            assert!(cadrs_icons::get(name).is_some(), "{name}");
+        }
+    }
 }

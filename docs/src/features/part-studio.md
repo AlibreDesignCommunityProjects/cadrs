@@ -43,7 +43,8 @@ names** shows each dimension's name (D1, D2…) beside its value.
 
 In an assembly, a part's limits hold too: a configuration column or a wire that gives an
 instance's Value input a value outside the part's limits is refused, and so is picking an
-assembly configuration whose row does.
+assembly configuration whose row does. Where the part's input has allowed values, the
+assembly's column offers them in a drop-down in each row.
 
 ### New, Add, Remove and Intersect
 

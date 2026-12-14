@@ -127,6 +127,15 @@ fn input_columns(input: &ConfigInput) -> (f32, f32) {
         .flat_map(|p| &p.values)
         .filter_map(|v| v.as_expr())
         .map(|e| e.chars().count())
+        // (A Value's allowed values, its drop-down's options, with a little room for the ▾.)
+        .chain(match &input.kind {
+            InputKind::Value { kind, limits, .. } => limits
+                .allowed
+                .iter()
+                .map(|a| kind.plain(*a).chars().count() + 3)
+                .collect(),
+            _ => Vec::new(),
+        })
         .chain(input.row_names().iter().enumerate().map(|(k, n)| {
             let default = matches!(input.kind, InputKind::List { default, .. } if default == k);
             n.chars().count() + 2 + if default { 7 } else { 0 }
@@ -226,6 +235,8 @@ pub(crate) struct TableSpec<'a> {
     /// Each column's heading where it differs from its target's own (an instance's input is
     /// headed by the instance), by column; empty: every target's own.
     pub labels: &'a [String],
+    /// Each column's values to pick from (an instance's allowed values); empty: typed.
+    pub choices: &'a [Vec<String>],
     pub units: Units,
     /// The value a feature can't take, outlined red.
     pub problem: Option<ProblemAt>,
@@ -422,7 +433,11 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                 });
             }
         });
-        // The configurations' columns, scrolled sideways under a slim scrollbar.
+        // The configurations' columns, scrolled sideways under a slim scrollbar (a Value has
+        // none).
+        if is_value {
+            return;
+        }
         let columns_w = (configs as f32 * (cell_w + OUT_GAP) - OUT_GAP).max(0.0);
         b.spawn(Node {
             flex_grow: 1.0,
@@ -519,6 +534,24 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                                                         .build(t),
                                                 ));
                                             });
+                                        }
+                                        v if s.choices.get(j).is_some_and(|c| !c.is_empty()) => {
+                                            let options = &s.choices[j];
+                                            let now = v.as_expr().unwrap_or_default().trim();
+                                            let mut pick = Select::new(name).width(Val::Px(cell_w));
+                                            for o in options {
+                                                pick = pick.option(o.clone(), true);
+                                            }
+                                            if let Some(at) = options.iter().position(|o| {
+                                                o.eq_ignore_ascii_case(now)
+                                                    || same_value_text(o, now, &s.units)
+                                            }) {
+                                                pick = pick.selected(at);
+                                            }
+                                            r.spawn((
+                                                ConfigRole::Cell(id, j, row_at),
+                                                pick.build(t),
+                                            ));
                                         }
                                         v => {
                                             let mut field = TextInput::new(name)
@@ -720,6 +753,17 @@ fn spawn_limits(
             ..default()
         },
     ));
+}
+
+/// Whether a cell's text `b` is the value the choice `a` names ("0.1 m" is "100 mm").
+fn same_value_text(a: &str, b: &str, units: &Units) -> bool {
+    use cadrs_sketch::units::Quantity;
+    [Quantity::Length, Quantity::Angle, Quantity::Count]
+        .into_iter()
+        .any(|q| match (units.eval(a, q), units.eval(b, q)) {
+            (Ok(x), Ok(y)) => (x - y).abs() <= 1e-9 * x.abs().max(1.0),
+            _ => false,
+        })
 }
 
 /// A Value's value as the table shows it ("12 mm", "30 deg", "2.5").
@@ -1379,6 +1423,34 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
             return;
         };
         match role {
+            // An instance's allowed value picked for a configuration.
+            ConfigRole::Cell(input, j, row) => {
+                let Some(choice) = config_of(world, element).and_then(|(c, _)| {
+                    let i = c.input(input)?;
+                    crate::configuration_ui::column_choices(world, element, i)
+                        .get(j)?
+                        .get(index)
+                        .cloned()
+                }) else {
+                    return;
+                };
+                edit_config(world, element, "Edit configuration table", |c, _| {
+                    let Some(v) = c
+                        .input_mut(input)
+                        .and_then(|i| i.params.get_mut(j))
+                        .and_then(|p| p.values.get_mut(row))
+                    else {
+                        return false;
+                    };
+                    let new = cfg::CellValue::Expr(choice);
+                    if *v == new {
+                        return false;
+                    }
+                    *v = new;
+                    true
+                });
+                world.resource_mut::<ActiveDocument>().set_changed();
+            }
             ConfigRole::Pick(input) => {
                 let Some(x) =
                     config_of(world, element).and_then(|(c, _)| match &c.input(input)?.kind {

@@ -2582,6 +2582,7 @@ fn spawn_input_node(
     let body_features = features.clone();
     let body_settings = world.resource::<ActiveDocument>().doc.properties.clone();
     let body_labels = crate::configuration_ui::column_labels(world, element, input);
+    let body_choices = crate::configuration_ui::column_choices(world, element, input);
     let card_name = format!("node-config-{slug}-card");
     let card = FeatureDialog::new(card_name.clone())
         .static_copy()
@@ -2601,6 +2602,7 @@ fn spawn_input_node(
                     features: &body_features,
                     settings: &body_settings,
                     labels: &body_labels,
+                    choices: &body_choices,
                     units,
                     problem,
                     link: config_table::ColumnsLink {

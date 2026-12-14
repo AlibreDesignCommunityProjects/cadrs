@@ -357,6 +357,45 @@ pub(crate) fn column_labels(world: &World, element: ElementId, input: &ConfigInp
         .collect()
 }
 
+/// Each column's choices: an instance's Value input with allowed values offers them, as typed
+/// ("100 mm"); empty, any value.
+pub(crate) fn column_choices(
+    world: &World,
+    element: ElementId,
+    input: &ConfigInput,
+) -> Vec<Vec<String>> {
+    let doc = &world.resource::<ActiveDocument>().doc;
+    let el = doc.element(element);
+    input
+        .params
+        .iter()
+        .map(|p| {
+            let ParamTarget::InstanceInput {
+                instance,
+                input: of,
+                ..
+            } = p.target
+            else {
+                return Vec::new();
+            };
+            let Some(child) = el
+                .and_then(|e| e.assembly.instance(instance))
+                .and_then(|i| cfg::assembly_targets::source_configuration(doc, i))
+            else {
+                return Vec::new();
+            };
+            match child.input(of).map(|i| &i.kind) {
+                Some(InputKind::Value { kind, limits, .. }) => limits
+                    .allowed
+                    .iter()
+                    .map(|a| config_table::show_number(&doc.units, *kind, *a))
+                    .collect(),
+                _ => Vec::new(),
+            }
+        })
+        .collect()
+}
+
 fn rebuild(world: &mut World) {
     let Some((element, el)) = studio(world) else {
         return;
@@ -373,6 +412,11 @@ fn rebuild(world: &mut World) {
         .iter()
         .map(|i| column_labels(world, element, i))
         .collect();
+    let choices: Vec<Vec<Vec<String>>> = c
+        .inputs
+        .iter()
+        .map(|i| column_choices(world, element, i))
+        .collect();
     // (An output's kind and label follow the feature it configures.)
     let outputs: Vec<(cfg::ColumnKind, &String)> = c
         .inputs
@@ -383,7 +427,7 @@ fn rebuild(world: &mut World) {
         .collect();
     let own = cfg::assembly_targets::configurable_own(&el, &settings);
     let key = PanelKey(format!(
-        "{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{}",
+        "{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{choices:?}{}",
         own.len()
     ));
     let mut q = world.query_filtered::<(Entity, &PanelKey), With<ConfigurationPanel>>();
@@ -509,6 +553,7 @@ fn rebuild(world: &mut World) {
                         features: &features,
                         settings: &settings,
                         labels: &labels[k],
+                        choices: &choices[k],
                         units,
                         problem,
                         link: config_table::ColumnsLink {

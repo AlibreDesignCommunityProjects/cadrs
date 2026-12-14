@@ -3157,7 +3157,7 @@ impl Rail {
                     continue;
                 }
                 let f = j as f64 / n as f64;
-                let p = g.part(0.0, f.max(1e-12)).end();
+                let p = g.part(0.0, f.max(tol::REL_FINE)).end();
                 x.push(if j == 0 { g.start() } else { p });
                 t.push(g.dir(f));
             }

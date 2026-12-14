@@ -5218,20 +5218,20 @@ fn draw_part_edges(
     view: Res<ViewportView>,
     highlight: Res<PlaneHighlight>,
     selection: Res<Selection>,
-    (mut preview_edges, mut change_edges, mut edges, mut free_edges): (
+    (mut g_preview_edges, mut g_change_edges, mut g_edges, mut g_free_edges): (
         Gizmos<PreviewEdgeGizmos>,
         Gizmos<ChangeEdgeGizmos>,
         Gizmos<PartEdgeGizmos>,
         Gizmos<FreeEdgeGizmos>,
     ),
-    mut hover: Gizmos<FaceHoverGizmos>,
-    (mut highlight_edges, mut outline_edges): (
+    mut g_hover: Gizmos<FaceHoverGizmos>,
+    (mut g_highlight_edges, mut g_outline_edges): (
         Gizmos<EdgeHighlightGizmos>,
         Gizmos<PartOutlineGizmos>,
     ),
-    mut reference_edges: Gizmos<ReferenceEdgeGizmos>,
+    mut g_reference_edges: Gizmos<ReferenceEdgeGizmos>,
     dialog: Option<Res<crate::extrude::ExtrudeSession>>,
-    mut vertices: Gizmos<VertexGizmos>,
+    mut g_vertices: Gizmos<VertexGizmos>,
     (failed, ghosts, analysis, edges_only): (
         Res<FailedReferences>,
         Res<PartGhosts>,
@@ -5248,13 +5248,14 @@ fn draw_part_edges(
         MessageWriter<bevy::window::RequestRedraw>,
         Res<crate::viewport::ViewportRect>,
     ),
-    (section, mut retained, mut gizmo_assets, gizmo_store, mut commands, batches): (
+    (section, mut retained, mut gizmo_assets, gizmo_store, mut commands, batches, mut immediate): (
         Res<crate::section_view::SectionClip>,
         ResMut<RetainedEdges>,
         ResMut<Assets<GizmoAsset>>,
         Res<GizmoConfigStore>,
         Commands,
         Option<Res<crate::part_batches::PartBatches>>,
+        Local<ImmediateEdges>,
     ),
 ) {
     // The parts drawn in batches have their edges drawn with them, on the graphics card
@@ -5301,9 +5302,10 @@ fn draw_part_edges(
     } else {
         Color::srgb_u8(0x14, 0x14, 0x14)
     };
-    // Nothing to do when nothing it draws from changed and the frame before drew only the
-    // retained lines (the immediate ones go each frame): looking at every part each frame cost a
-    // Part Studio of hundreds of parts a tenth of its frame.
+    // Nothing to work out when nothing it draws from changed: the retained lines stay, and the
+    // immediate ones (which go each frame) are drawn again as they were. Looking at every part
+    // each frame cost a Part Studio of hundreds of parts a tenth of its frame, and with a face
+    // selected a big model most of its frame (issue 889).
     let changed = cache.is_changed()
         || over.is_changed()
         || view.is_changed()
@@ -5324,9 +5326,39 @@ fn draw_part_edges(
         || rect.is_changed()
         || last.edge_color != Some(edge_color)
         || last.batches != (gpu_edges.is_some(), batch_version);
-    if !changed && !last.immediate && turning == last.turning && moving == last.moving {
+    if !changed && turning == last.turning && moving == last.moving {
+        if last.immediate {
+            let im = &*immediate;
+            im.draw(
+                (
+                    &mut g_preview_edges,
+                    &mut g_change_edges,
+                    &mut g_edges,
+                    &mut g_free_edges,
+                ),
+                &mut g_hover,
+                (
+                    &mut g_highlight_edges,
+                    &mut g_outline_edges,
+                    &mut g_reference_edges,
+                ),
+                &mut g_vertices,
+            );
+        }
         return;
     }
+    // The immediate lines are made again below, into lists drawn at the end and kept.
+    let ImmediateEdges {
+        mut preview_edges,
+        mut change_edges,
+        mut edges,
+        mut free_edges,
+        mut hover,
+        mut highlight_edges,
+        mut outline_edges,
+        mut reference_edges,
+        mut vertices,
+    } = std::mem::take(&mut *immediate);
     *last = LastEdges {
         immediate: false,
         dialog: dialog.is_some(),
@@ -5843,9 +5875,7 @@ fn draw_part_edges(
             // many times this size, its rings apart.)
             let px = v.scale / v.magnification(at).max(1e-3);
             for r in [0.8, 1.6, 2.4, 3.2, 4.2] {
-                vertices
-                    .circle(Isometry3d::new(at, rot), r * px, color)
-                    .resolution(20);
+                vertices.push((Isometry3d::new(at, rot), r * px, color));
             }
         }
     }
@@ -5923,6 +5953,34 @@ fn draw_part_edges(
         gizmo_store.config::<FreeEdgeGizmos>().0,
         &mut gizmo_assets,
         &mut commands,
+    );
+    // The immediate lines: drawn now, and kept for the frames on which nothing changes.
+    *immediate = ImmediateEdges {
+        preview_edges,
+        change_edges,
+        edges,
+        free_edges,
+        hover,
+        highlight_edges,
+        outline_edges,
+        reference_edges,
+        vertices,
+    };
+    let im = &*immediate;
+    im.draw(
+        (
+            &mut g_preview_edges,
+            &mut g_change_edges,
+            &mut g_edges,
+            &mut g_free_edges,
+        ),
+        &mut g_hover,
+        (
+            &mut g_highlight_edges,
+            &mut g_outline_edges,
+            &mut g_reference_edges,
+        ),
+        &mut g_vertices,
     );
 }
 
@@ -6071,9 +6129,83 @@ fn strip_asset(
     }
 }
 
+/// Where [`strip`] draws: a gizmo group, or a list kept to draw again ([`ImmediateEdges`]).
+trait StripSink {
+    fn linestrip(&mut self, pts: impl IntoIterator<Item = Vec3>, color: Color);
+}
+
+impl<T: GizmoConfigGroup> StripSink for Gizmos<'_, '_, T> {
+    fn linestrip(&mut self, pts: impl IntoIterator<Item = Vec3>, color: Color) {
+        // (The gizmo buffer's own: `Gizmos` derefs to it.)
+        bevy::gizmos::gizmos::GizmoBuffer::linestrip(&mut **self, pts, color);
+    }
+}
+
+impl StripSink for Vec<(Vec<Vec3>, Color)> {
+    fn linestrip(&mut self, pts: impl IntoIterator<Item = Vec3>, color: Color) {
+        self.push((pts.into_iter().collect(), color));
+    }
+}
+
+/// The lines [`draw_part_edges`] draws each frame (hover, selection, moved and previewed
+/// parts), kept by gizmo group: a frame on which nothing they come from changed draws them again
+/// from here rather than going through the parts (issue 889: with a face selected, every frame
+/// went through every part of a big model).
+#[derive(Default)]
+struct ImmediateEdges {
+    preview_edges: Vec<(Vec<Vec3>, Color)>,
+    change_edges: Vec<(Vec<Vec3>, Color)>,
+    edges: Vec<(Vec<Vec3>, Color)>,
+    free_edges: Vec<(Vec<Vec3>, Color)>,
+    hover: Vec<(Vec<Vec3>, Color)>,
+    highlight_edges: Vec<(Vec<Vec3>, Color)>,
+    outline_edges: Vec<(Vec<Vec3>, Color)>,
+    reference_edges: Vec<(Vec<Vec3>, Color)>,
+    /// The vertex dots: where, how big, what colour.
+    vertices: Vec<(Isometry3d, f32, Color)>,
+}
+
+impl ImmediateEdges {
+    #[allow(clippy::type_complexity)]
+    fn draw(
+        &self,
+        (preview_edges, change_edges, edges, free_edges): (
+            &mut Gizmos<PreviewEdgeGizmos>,
+            &mut Gizmos<ChangeEdgeGizmos>,
+            &mut Gizmos<PartEdgeGizmos>,
+            &mut Gizmos<FreeEdgeGizmos>,
+        ),
+        hover: &mut Gizmos<FaceHoverGizmos>,
+        (highlight_edges, outline_edges, reference_edges): (
+            &mut Gizmos<EdgeHighlightGizmos>,
+            &mut Gizmos<PartOutlineGizmos>,
+            &mut Gizmos<ReferenceEdgeGizmos>,
+        ),
+        vertices: &mut Gizmos<VertexGizmos>,
+    ) {
+        replay(preview_edges, &self.preview_edges);
+        replay(change_edges, &self.change_edges);
+        replay(edges, &self.edges);
+        replay(free_edges, &self.free_edges);
+        replay(hover, &self.hover);
+        replay(highlight_edges, &self.highlight_edges);
+        replay(outline_edges, &self.outline_edges);
+        replay(reference_edges, &self.reference_edges);
+        for (at, r, color) in &self.vertices {
+            vertices.circle(*at, *r, *color).resolution(20);
+        }
+    }
+}
+
+fn replay<T: GizmoConfigGroup>(g: &mut Gizmos<T>, lines: &[(Vec<Vec3>, Color)]) {
+    for (pts, color) in lines {
+        g.linestrip(pts.iter().copied(), *color);
+    }
+}
+
 /// Draws a polyline, cut by the section view's plane if there is one (P3E.3a).
-fn strip<T: GizmoConfigGroup>(
-    g: &mut Gizmos<T>,
+fn strip(
+    g: &mut impl StripSink,
     clip: Option<crate::section_view::Cut>,
     pts: impl IntoIterator<Item = Vec3>,
     color: Color,

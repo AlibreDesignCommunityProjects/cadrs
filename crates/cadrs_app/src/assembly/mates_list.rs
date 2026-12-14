@@ -881,6 +881,10 @@ fn rebuild_mate_rows(
                 icon: match editing {
                     Some(s) => type_icon(Some(s.mate_type)),
                     None if replicate.is_some() => "replicate",
+                    None if f.pattern().is_some() => f
+                        .pattern()
+                        .map(|p| super::instance_pattern::icon(p.pattern_type))
+                        .unwrap_or("linear-pattern"),
                     None if rel.is_some() => {
                         rel.map(|r| r.relation_type.icon()).unwrap_or("relations")
                     }
@@ -915,6 +919,9 @@ fn rebuild_mate_rows(
                         (Some(r), _) => relation_tooltip(&units.0, &f.name, r, &connectors),
                         (None, MateKind::Variable(v)) => {
                             format!("{}\n{} = {}", f.name, v.expr, v.display(&units.0))
+                        }
+                        (None, MateKind::Pattern(p)) => {
+                            format!("{}\n{}", f.name, super::instance_pattern::describe(p))
                         }
                         (None, _) => mate_tooltip(&units.0, &f.name, m),
                     },

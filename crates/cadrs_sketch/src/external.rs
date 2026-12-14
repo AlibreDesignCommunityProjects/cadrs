@@ -315,15 +315,18 @@ impl External {
         if needed.is_empty() {
             return op;
         }
-        let items = needed;
+        let using = SketchOp::UseReference {
+            items: needed,
+            shown: on_edge_points,
+        };
         let op = self.rewrite(base, op);
         match op {
-            SketchOp::Batch(ops) if ops.is_empty() => SketchOp::UseConstruction { items },
+            SketchOp::Batch(ops) if ops.is_empty() => using,
             SketchOp::Batch(mut ops) => {
-                ops.insert(0, SketchOp::UseConstruction { items });
+                ops.insert(0, using);
                 SketchOp::Batch(ops)
             }
-            op => SketchOp::Batch(vec![SketchOp::UseConstruction { items }, op]),
+            op => SketchOp::Batch(vec![using, op]),
         }
     }
 
@@ -881,5 +884,82 @@ mod tests {
             unreachable!()
         };
         assert_eq!(used.linked_point(top), Some(b));
+    }
+
+    /// What a tool uses is a hidden reference: its points show only where a sketch curve or
+    /// point lies on them, and it goes with the last thing that refers to it.
+    #[test]
+    fn used_edges_are_hidden_references_deleted_with_what_needs_them() {
+        let base = face();
+        let ext = External::of(&base).unwrap();
+        let op = SketchOp::AddPolyline {
+            points: vec![Vec2::new(20.0, 20.0), Vec2::new(40.0, 40.0)],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        };
+        let mut s = base.clone();
+        ext.commit(&base, op).apply(&mut s).unwrap();
+        let line = s
+            .curves
+            .keys()
+            .find(|k| !s.curves[*k].construction)
+            .unwrap();
+        let used: Vec<CurveId> = s.curves.keys().filter(|k| *k != line).collect();
+        assert_eq!(used.len(), 2);
+        assert!(used.iter().all(|k| s.is_reference_curve(*k)));
+        assert!(!s.is_reference_curve(line));
+        // The edge's far end is hidden; the line's ends are not.
+        let hidden = s.reference_points();
+        assert_eq!(hidden.len(), 1);
+        assert!(s.curve_points(line).iter().all(|p| !hidden.contains(p)));
+        // Deleting the line takes the references with it.
+        SketchOp::Delete {
+            curves: vec![line],
+            points: vec![],
+            dimensions: vec![],
+            constraints: vec![],
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(uses(&s), 0);
+        assert!(s.curves.is_empty() && s.points.is_empty() && s.references.is_empty());
+    }
+
+    #[test]
+    fn a_point_on_a_hidden_reference_shows_and_keeps_it() {
+        let base = face();
+        let ext = External::of(&base).unwrap();
+        let mut s = base.clone();
+        let at = Vec2::new(20.0, 20.0);
+        ext.commit(&base, SketchOp::AddPoint { pos: at })
+            .apply(&mut s)
+            .unwrap();
+        let circle = s.curves.keys().next().unwrap();
+        assert!(s.is_reference_curve(circle));
+        let p = s.point_at(at, crate::MERGE_EPS).unwrap();
+        assert!(!s.reference_points().contains(&p));
+        // A Delete of something else leaves it.
+        let other = s.add_line(Vec2::new(50.0, 0.0), Vec2::new(60.0, 0.0));
+        SketchOp::Delete {
+            curves: vec![other],
+            points: vec![],
+            dimensions: vec![],
+            constraints: vec![],
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert!(s.is_reference_curve(circle) && s.points.contains_key(p));
+        // The kernel process gets sketches as MessagePack: the references come through.
+        let back: Sketch = rmp_serde::from_slice(&rmp_serde::to_vec_named(&s).unwrap()).unwrap();
+        assert_eq!(back.references, s.references);
+        // Use shows it as regular geometry.
+        let link = s.curve_link(circle).unwrap();
+        SketchOp::Use {
+            items: vec![(Projected::Circle(at, 5.0), link)],
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert!(!s.is_reference_curve(circle) && !s.curves[circle].construction);
     }
 }

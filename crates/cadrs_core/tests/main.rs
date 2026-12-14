@@ -17,6 +17,7 @@ mod assembly_machine;
 mod assembly_mates;
 mod assembly_p3b8;
 mod assembly_p3b9;
+mod assembly_pattern;
 mod assembly_solver;
 mod assembly_structure;
 mod board_ops;

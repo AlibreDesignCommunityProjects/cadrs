@@ -612,6 +612,9 @@ pub enum Pick {
     Sketch3dCurve(FeatureId, u32),
     /// A point of a 3D sketch: its curve's index, and the point's among the curve's points.
     Sketch3dPoint(FeatureId, u32, u32),
+    /// One opening of a pattern's copied multi-hole feature, by its place in the pattern's dot
+    /// list: skipped on its own (#815).
+    Member(FeatureId, u32),
 }
 
 impl Pick {

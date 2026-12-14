@@ -439,6 +439,7 @@ type PickSessions<'w> = (
     // P3F.5 judge: the simulation's load dialog picks faces, not instances.
     Option<Res<'w, crate::simulation_area::LoadSession>>,
     Res<'w, crate::section_view::SectionViews>,
+    Option<Res<'w, super::instance_pattern::PatternSession>>,
 );
 
 /// Whole-instance selections (tree clicks and box selection) use a shared widget at the
@@ -528,6 +529,7 @@ fn place_on_pick(
         || sessions.3.editing()
         || sessions.4.is_some()
         || sessions.5.is_some()
+        || sessions.7.is_some()
     {
         if triad.frame.is_some() {
             *triad = Triad::default();

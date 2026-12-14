@@ -876,9 +876,13 @@ pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
                 }
             }
             // The link of a projected curve sits on it (S20.2: it can be deleted).
+            // A hidden reference has no link of its own to show (it goes with what refers to it).
+            ConstraintOf::Use(CurveRef::Curve(k), _) if s.is_reference_curve(k) => {}
             ConstraintOf::Use(CurveRef::Curve(k), _) => {
                 add(Host::Curve(k), GlyphIcon::Use, true, id)
             }
+            ConstraintOf::Pierce(PointRef::Point(p), l)
+                if l.is_point() && s.references.points.contains(&p) => {}
             // A used part vertex (or point of another sketch) is a projected point: the Use
             // link.
             ConstraintOf::Pierce(p, l) if l.is_point() => {

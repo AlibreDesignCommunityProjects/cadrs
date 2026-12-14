@@ -163,7 +163,7 @@ pub fn entity_of(pick: Pick, cache: &PartCache) -> Option<Measured> {
             let (_, curves) = cache.sketch3d.iter().find(|(s, _)| *s == f)?;
             Measured::point(*curves.get(c as usize)?.points().get(p as usize)?)
         }
-        Pick::Region(..) | Pick::Assembly | Pick::Instance(..) => return None,
+        Pick::Region(..) | Pick::Assembly | Pick::Instance(..) | Pick::Member(..) => return None,
     })
 }
 

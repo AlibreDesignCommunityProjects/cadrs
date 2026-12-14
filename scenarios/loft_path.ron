@@ -1,0 +1,33 @@
+// Loft › Path: a Ø10 circle on Right at (0, 0, 40) lofted to a Ø10 circle on Top at (40, 0, 0)
+// along Sketch 3, a quarter arc of radius 40 about the origin on Front that leaves the first
+// circle along X and arrives at the second along −Z. Ticking Path shows the Loft path field,
+// which takes Sketch 3 from the feature list; the loft is the bent tube, π·5²·20π = 4934.8
+// (Pappus), where the straight loft would be the sheared cylinder.
+// 01 the loft along the arc, the Loft path field holding Sketch 3.
+// 02 accepted.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch right circle 0 40 5"),
+        Custom("sketch top circle 40 0 5"),
+        Custom("sketch front arc 0 0 40 0 0 40"),
+        Key("Numpad0"),
+        Key("F"),
+        Click(ui("loft")),
+        WaitFor("loft-dialog"),
+        Click(xyz(0, 2, 40)),
+        Click(xyz(42, 2, 0)),
+        Click(ui("loft-path-checkbox")),
+        WaitFor("loft-path-field"),
+        Click(ui("feature-sketch-3")),
+        ExpectText("loft-path-field", "Sketch 3"),
+        ExpectNear("volume Part 1", 4934.8, 50),
+        Wait(3),
+        Screenshot("01-loft-along-path"),
+        Click(ui("loft-dialog-accept")),
+        ExpectNear("volume Part 1", 4934.8, 50),
+        Wait(3),
+        Screenshot("02-accepted"),
+    ],
+)

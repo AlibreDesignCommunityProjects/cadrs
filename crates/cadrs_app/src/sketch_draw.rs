@@ -1180,6 +1180,15 @@ fn draw_sketches(
         };
         for (id, c) in &sketch.curves {
             let e = SketchEntity::Curve(id);
+            // Outside geometry only referred to shows while hovered or selected.
+            if sketch.is_reference_curve(id)
+                && hover.0 != Some(e)
+                && !hot.contains(&CurveRef::Curve(id))
+                && !selection.contains(e)
+                && !picked(e)
+            {
+                continue;
+            }
             let pts = curve_polyline(sketch, id);
             if mirror_axis == Some(e) {
                 unnudged(|| {
@@ -1334,6 +1343,7 @@ fn draw_sketches(
         let rings_at = ring_points(sketch);
         // Points coincident with something are solid squares (they have no glyph).
         let squares = crate::sketch_glyphs::coincident_points(sketch);
+        let reference_points = sketch.reference_points();
         for (id, p) in &sketch.points {
             if any_ellipse && sketch.hidden_point(id) || hidden_touch.contains(&id) {
                 continue;
@@ -1341,6 +1351,9 @@ fn draw_sketches(
             let e = SketchEntity::Point(id);
             let hovered =
                 hover.0 == Some(e) || hot_points.contains(&id) || pattern_hot_points.contains(&id);
+            if reference_points.contains(&id) && !hovered && !selection.contains(e) && !picked(e) {
+                continue;
+            }
             let (color, r) = if hovered {
                 (hover_core(), POINT)
             } else if selection.contains(e)
@@ -3269,7 +3282,7 @@ fn draw_accepted(
         )
     };
     for (id, c) in &s.curves {
-        if skip(id) {
+        if skip(id) || s.is_reference_curve(id) {
             continue;
         }
         let pts = curve_polyline(s, id);
@@ -3322,7 +3335,11 @@ fn draw_accepted(
                 | cadrs_sketch::CurveKind::EllipseArc { .. }
         )
     });
+    let reference_points = s.reference_points();
     for (id, p) in &s.points {
+        if reference_points.contains(&id) {
+            continue;
+        }
         if rings_at.contains(&id) {
             // A center-point rectangle's center, a virtual sharp: a small grey ring
             // (`ex2-step16.png`).

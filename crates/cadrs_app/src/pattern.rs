@@ -371,6 +371,25 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick
         return false;
     };
     let cache = world.resource::<PartCache>();
+    // #815: one opening of a copied multi-hole feature.
+    if let (FeatureKind::Pattern(x), Pick::Member(f, k)) = (&mut *kind, pick) {
+        let Some((index, (feature, member))) = cache
+            .dots
+            .get(&f)
+            .and_then(|d| d.get(k as usize))
+            .and_then(|d| Some((d.index, d.member?)))
+        else {
+            return false;
+        };
+        x.skip_on = true;
+        let m = cadrs_core::pattern::SkippedMember {
+            index,
+            feature,
+            member,
+        };
+        toggle(&mut x.skipped_members, m);
+        return true;
+    }
     // A skip dot, whatever the field (PS22.5).
     if let (FeatureKind::Pattern(x), Pick::Instance(_, i, j)) = (&mut *kind, pick) {
         x.skip_on = true;
@@ -411,6 +430,21 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick
             };
             *slot = if *slot == Some(d) { None } else { Some(d) };
             true
+        }
+        (FeatureKind::Pattern(x), AppliedField::PatternUpTo | AppliedField::PatternUpTo2) => {
+            let Some(d) = direction_of(&features, cache, pick) else {
+                return false;
+            };
+            let dir = if field == AppliedField::PatternUpTo {
+                &mut x.first
+            } else {
+                &mut x.second
+            };
+            if let cadrs_core::pattern::Spacing::UpTo { reference, .. } = &mut dir.spacing {
+                *reference = if *reference == Some(d) { None } else { Some(d) };
+                return true;
+            }
+            false
         }
         (FeatureKind::Pattern(x), AppliedField::PatternAxis) => {
             let Some(a) = axis_of(&features, cache, pick) else {
@@ -659,7 +693,10 @@ pub fn takes_connectors(kind: &FeatureKind, field: AppliedField) -> bool {
         (FeatureKind::Pattern(x), AppliedField::PatternAxis) => x.kind == PatternKind::Circular,
         (
             FeatureKind::Pattern(_),
-            AppliedField::PatternDirection | AppliedField::PatternDirection2,
+            AppliedField::PatternDirection
+            | AppliedField::PatternDirection2
+            | AppliedField::PatternUpTo
+            | AppliedField::PatternUpTo2,
         ) => true,
         (FeatureKind::Mirror(_), AppliedField::MirrorPlane) => true,
         (
@@ -1007,10 +1044,22 @@ fn draw_instance_dots(
     };
     let v = view.view;
     let rot = Quat::from_rotation_arc(Vec3::Z, v.back());
-    for d in dots {
+    for (k, d) in dots.iter().enumerate() {
         let at = v3(d.at);
-        let skipped = x.is_skipped(d.index[0], d.index[1]);
-        let hovered = highlight.is_hovered(Pick::Instance(s.feature, d.index[0], d.index[1]));
+        // #815: an opening's dot is smaller than its instance's.
+        let (skipped, pick, size) = match d.member {
+            Some((f, m)) => (
+                x.is_member_skipped(d.index, f, m),
+                Pick::Member(s.feature, k as u32),
+                0.5,
+            ),
+            None => (
+                x.is_skipped(d.index[0], d.index[1]),
+                Pick::Instance(s.feature, d.index[0], d.index[1]),
+                1.0,
+            ),
+        };
+        let hovered = highlight.is_hovered(pick);
         let fill = if hovered {
             crate::parts::HOVER
         } else if skipped {
@@ -1019,12 +1068,12 @@ fn draw_instance_dots(
             Color::srgb_u8(0xd8, 0xdc, 0xe0)
         };
         for r in [0.8, 1.6, 2.4, 3.2, 4.0] {
-            g.circle(Isometry3d::new(at, rot), r * v.scale, fill)
+            g.circle(Isometry3d::new(at, rot), r * size * v.scale, fill)
                 .resolution(20);
         }
         g.circle(
             Isometry3d::new(at, rot),
-            4.8 * v.scale,
+            4.8 * size * v.scale,
             Color::srgb_u8(0x5a, 0x60, 0x68),
         )
         .resolution(20);
@@ -1048,6 +1097,9 @@ pub fn skip_dots_in_box(world: &mut World, a: Vec2, b: Vec2) {
             dots.iter()
                 .filter(|d| {
                     let p = view.project(v3(d.at));
+                    if d.member.is_some() {
+                        return false;
+                    }
                     p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y
                 })
                 .map(|d| d.index)
@@ -1144,10 +1196,14 @@ pub fn pick_dot(
 ) -> Option<Pick> {
     let dots = cache.dots.get(&pattern)?;
     dots.iter()
-        .map(|d| (view.project(v3(d.at)).distance(offset), d))
-        .filter(|(dist, _)| *dist <= crate::parts::VERTEX_PICK_PX)
+        .enumerate()
+        .map(|(k, d)| (view.project(v3(d.at)).distance(offset), k, d))
+        .filter(|(dist, ..)| *dist <= crate::parts::VERTEX_PICK_PX)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, d)| Pick::Instance(pattern, d.index[0], d.index[1]))
+        .map(|(_, k, d)| match d.member {
+            Some(_) => Pick::Member(pattern, k as u32),
+            None => Pick::Instance(pattern, d.index[0], d.index[1]),
+        })
 }
 
 /// The explicit connector under a screen offset (within 8 px of its origin), for picking.

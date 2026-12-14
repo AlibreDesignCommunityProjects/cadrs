@@ -410,6 +410,8 @@ pub enum MateKind {
     /// P3B.8, X16: copies of a seed instance and its mate on matching geometry
     /// ([`super::replicate`]).
     Replicate(super::replicate::Replicate),
+    /// Copies of instances along a direction or about an axis ([`super::pattern`]).
+    Pattern(super::pattern::AssemblyPattern),
     /// P3B.9, A1.4, X16: a coupling between mates' motions ([`super::relation`]).
     Relation(super::relation::Relation),
     /// P3F.4 (A1.8): a variable, `#name = expression`, for the mates below it
@@ -443,6 +445,7 @@ impl MateFeature {
             MateKind::Mate(m) => m.mate_type.label(),
             MateKind::Group { .. } => "Group",
             MateKind::Replicate(_) => "Replicate",
+            MateKind::Pattern(p) => p.pattern_type.label(),
             MateKind::Relation(r) => r.relation_type.label(),
             MateKind::Variable(_) => "Variable",
             MateKind::Fix { .. } => "Fix",
@@ -454,6 +457,7 @@ impl MateFeature {
             MateKind::Mate(m) => Some(m),
             MateKind::Group { .. }
             | MateKind::Replicate(_)
+            | MateKind::Pattern(_)
             | MateKind::Relation(_)
             | MateKind::Variable(_)
             | MateKind::Fix { .. } => None,
@@ -475,11 +479,19 @@ impl MateFeature {
         }
     }
 
+    pub fn pattern(&self) -> Option<&super::pattern::AssemblyPattern> {
+        match &self.kind {
+            MateKind::Pattern(p) => Some(p),
+            _ => None,
+        }
+    }
+
     pub fn mate_mut(&mut self) -> Option<&mut Mate> {
         match &mut self.kind {
             MateKind::Mate(m) => Some(m),
             MateKind::Group { .. }
             | MateKind::Replicate(_)
+            | MateKind::Pattern(_)
             | MateKind::Relation(_)
             | MateKind::Variable(_)
             | MateKind::Fix { .. } => None,
@@ -503,6 +515,7 @@ impl MateFeature {
             MateKind::Replicate(r) => std::iter::once(r.seed)
                 .chain(r.instances.iter().copied())
                 .collect(),
+            MateKind::Pattern(p) => p.seeds.iter().copied().chain(p.instances()).collect(),
             MateKind::Fix { instance, .. } => vec![*instance],
             MateKind::Relation(_) | MateKind::Variable(_) => Vec::new(),
         }

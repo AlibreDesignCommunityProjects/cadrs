@@ -2048,6 +2048,97 @@ fn loft_normal_and_tangent_direction() {
 }
 
 #[test]
+fn loft_along_a_sketched_path() {
+    // Loft › Path: a 10 × 10 square on Top and one on a plane 40 along Right's normal, joined
+    // along a quarter circle sketched on Front from the origin to (40, 0, 40). The loft follows
+    // the bend: the bent square bar, 100 · (π/2 · 40) by Pappus; without the path the loft cuts
+    // the corner. An empty path asks for one.
+    const R: f64 = 40.0;
+    let mut d = Doc::new();
+    let bottom = d.sketch(PlaneRef::Top, vec![rect(-5.0, -5.0, 5.0, 5.0)]);
+    let plane = d.add(AddFeature {
+        element: d.el,
+        feature: FeatureId::new(),
+        base_name: "Plane".into(),
+        kind: FeatureKind::Plane(PlaneFeature {
+            kind: PlaneType::Offset,
+            entities: vec![PlaneEntity::Plane(PlaneRef::Right)],
+            offset: R,
+            offset_expr: "40 mm".into(),
+            ..PlaneFeature::default()
+        }),
+    });
+    let plane_ref =
+        cadrs_core::parts::plane_feature_ref(&d.features(), plane).expect("the plane builds");
+    let end = d.sketch(plane_ref, vec![rect(-5.0, R - 5.0, 5.0, R + 5.0)]);
+    let path = d.sketch(
+        PlaneRef::Front,
+        vec![SketchOp::AddArc {
+            center: Vec2::new(R, 0.0),
+            start: Vec2::new(R, R),
+            end: Vec2::new(0.0, 0.0),
+            construction: false,
+        }],
+    );
+    let (gb, ge) = (d.geometry(bottom), d.geometry(end));
+    let loft = LoftFeature {
+        profiles: vec![
+            LoftProfile::Regions {
+                sketch: bottom,
+                regions: samples::region_refs(bottom, &gb, &[Vec2::new(0.0, 0.0)]),
+            },
+            LoftProfile::Regions {
+                sketch: end,
+                regions: samples::region_refs(end, &ge, &[Vec2::new(0.0, R)]),
+            },
+        ],
+        use_path: true,
+        ..LoftFeature::default()
+    };
+    let l = d.add(AddFeature {
+        element: d.el,
+        feature: FeatureId::new(),
+        base_name: "Loft".into(),
+        kind: FeatureKind::Loft(loft.clone()),
+    });
+    assert!(
+        d.build().error(l).is_some_and(|e| e.contains("path")),
+        "{:?}",
+        d.build().errors
+    );
+    d.set(
+        l,
+        FeatureKind::Loft(LoftFeature {
+            path: vec![PathRef::Sketch(path)],
+            ..loft.clone()
+        }),
+    );
+    assert!(d.build().errors.is_empty(), "{:?}", d.build().errors);
+    let bent = d.volume();
+    let want = 100.0 * PI / 2.0 * R;
+    close(bent, want, 0.01 * want);
+    let b = d.parts()[0].solid.bounds().unwrap();
+    assert!(b.0[0] > -5.1 && b.1[2] < R + 5.1, "{b:?}");
+    let features = d.features();
+    let f = features.iter().find(|f| f.id == l).unwrap();
+    assert!(f.parents().contains(&path));
+    d.set(
+        l,
+        FeatureKind::Loft(LoftFeature {
+            use_path: false,
+            path: vec![PathRef::Sketch(path)],
+            ..loft
+        }),
+    );
+    assert!(d.build().errors.is_empty(), "{:?}", d.build().errors);
+    assert!(
+        (d.volume() - bent).abs() > 0.02 * bent,
+        "{} {bent}",
+        d.volume()
+    );
+}
+
+#[test]
 fn a_sketch_on_an_offset_plane_regenerates_where_the_rebuild_puts_the_plane() {
     // A plane 510 under Top, another 1360 in front of Front (against its normal), and a third
     // offset from the first: the frames worked out without a rebuild (for sketches on them, and

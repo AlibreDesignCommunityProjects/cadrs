@@ -403,6 +403,12 @@ pub struct LoftFeature {
     /// Guide curves, each a chain crossing every profile (a loft through curves).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guides: Vec<Vec<PathRef>>,
+    /// Loft along a path (Onshape's Path option): the profiles carried along `path`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub use_path: bool,
+    /// The path's curves (sketch curves, a whole sketch, part edges, a curve feature).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<PathRef>,
     /// The faces Match tangent continues at a curve profile (those along it), first and last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub start_faces: Vec<FaceRef>,
@@ -428,6 +434,8 @@ impl Default for LoftFeature {
             start_direction: None,
             end_direction: None,
             guides: Vec::new(),
+            use_path: false,
+            path: Vec::new(),
             start_faces: Vec::new(),
             end_faces: Vec::new(),
         }
@@ -442,7 +450,8 @@ impl LoftFeature {
             p => p.sketch().into_iter().collect::<Vec<_>>(),
         });
         let guides = self.guides.iter().flatten().filter_map(PathRef::sketch);
-        for s in curves.chain(guides) {
+        let path = self.path.iter().filter_map(PathRef::sketch);
+        for s in curves.chain(guides).chain(path) {
             if !v.contains(&s) {
                 v.push(s);
             }
@@ -472,6 +481,27 @@ impl LoftFeature {
                 )
             }) {
                 return Some("Loft either curves or regions and faces, not both");
+            }
+        }
+        if self.use_path {
+            if self.path.is_empty() {
+                return Some("Select a path for the loft");
+            }
+            if self.through_curves() {
+                return Some("A loft along a path lofts regions and faces");
+            }
+            if self.body == BodyType::Thin {
+                return Some("A loft along a path makes a solid or a surface");
+            }
+            if !self.guides.is_empty() {
+                return Some("Loft along a path or along guides, not both");
+            }
+            if self
+                .profiles
+                .iter()
+                .any(|p| matches!(p, LoftProfile::SketchPoint { .. } | LoftProfile::Vertex(_)))
+            {
+                return Some("A loft along a path goes through profiles, not points");
             }
         }
         let n = self.profiles.len();

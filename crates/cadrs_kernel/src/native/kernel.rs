@@ -1945,6 +1945,11 @@ impl Kernel for NativeKernel {
         self.colored(r)
     }
 
+    fn loft_path(&mut self, spec: &LoftSpec, path: &[PathCurve]) -> Result<OpResult> {
+        let r = super::loft_build::loft_path(self, spec, path);
+        self.colored(r)
+    }
+
     fn loft_curves(&mut self, spec: &CurveLoftSpec) -> Result<OpResult> {
         super::curve_loft::loft_curves(self, spec)
     }

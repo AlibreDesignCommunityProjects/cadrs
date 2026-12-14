@@ -209,11 +209,15 @@ tool active, pick another sketch's point (a line's end, a centre, a sketch point
 corner as if it were a sketch point, and another sketch's curve or a part's edge as if it were
 a curve of the sketch: make a point coincident with another sketch's point, a line parallel to
 a part's edge, a circle concentric with another sketch's circle. What you pick is taken where
-it projects onto the sketch plane, and the sketch follows it when its source changes. A point
-comes in as a point on its own; a curve comes in as a construction curve. Both carry a link
-glyph, and the Constraint manager lists them under **External**. The **Dimension** tool
-measures to the same points and curves, and while you draw, the cursor snaps to another
-sketch's points and curves, so a line can start on another sketch's end point in one click.
+it projects onto the sketch plane, and the sketch follows it when its source changes. What is
+picked is kept in the sketch only as a hidden reference: nothing is drawn for it but the
+constraint's glyph (it shows while the pointer is over it), the Constraint manager lists it under
+**External**, and it goes when the last constraint or dimension that refers to it is deleted.
+The **Dimension** tool measures to the same points and curves. While you draw, the cursor snaps
+to another sketch's points and curves and to the parts' edges and corners, and constrains to
+them, so a line can start on a part's corner or run along its edge in one click (Preferences ›
+Navigation › **Snap and constrain to part edges while drawing**, on unless turned off, leaves the
+parts out).
 
 The shown planes work the same way with a constraint tool or **Dimension**: each shows in the
 sketch as the line where it cuts the sketch plane, and that line is picked like a line of the

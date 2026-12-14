@@ -19,9 +19,9 @@ drag an arrow to slide it, a ring to turn it, or the triad's centre to move the 
 as its constraints and limits allow, and the instances mated to it follow.
 
 Right-click an instance and choose **Fix** to hold it in place; **Unfix** frees it. A fixed
-instance has a **Fix** constraint in the feature list, which can be suppressed or deleted there. A new
-assembly has nothing fixed, so fix one instance (or constrain it to the assembly's origin) to give the
-rest something to hang on.
+instance has a **Fix** constraint in the feature list, which can be suppressed or deleted there. The
+first part inserted into an assembly is fixed, so the rest have something to hang on; Unfix it to
+ground another instance (or constrain it to the assembly's origin) instead.
 
 Constraints aren't solved continuously while their dialog is open: picking, flipping and changing an
 offset place the moving instance for that constraint only. **Solve** in the constraint dialog solves every
@@ -264,13 +264,41 @@ Instances list. To change it, right-click it and choose **Edit…**: click a cop
 
 ## Linear pattern
 
-Linear pattern is on the assembly toolbar but not available yet: its button stays greyed out. To
-put an instance in each of a row of holes, use **Replicate**.
+Linear pattern copies instances along a direction, a set distance apart. In a studio made with
+Insert, the Model tab's Linear and Circular pattern open these instance patterns too when the
+studio holds only placed instances or a placed instance is selected.
+
+- **Instances to pattern**: click the part instances to copy (selected ones are taken when the
+  dialog opens).
+- **Direction**: click a straight edge, a cylindrical face (its axis), a flat face (its normal),
+  a circular edge (its axis), a default plane (its normal) or an Origin axis, on any instance.
+- **Distance** between neighbours and **Instance count** (the original included).
+- **Opposite direction** flips the direction.
+- **Instances to skip**: click this field, then click copies (or their previews) to leave their
+  places empty. An item's × fills its place again. Deleting a copy from the Instances list skips
+  its place too.
+
+The copies are previewed, translucent. ✓ adds them as one feature, "Linear pattern 1", listed
+with the constraints, its copies under a row of their own in the Instances list. Each copy
+follows its original: move the original, or constrain it, and the copies move with it. To change
+the pattern, right-click it and choose **Edit…**; deleting it deletes its copies, and deleting a
+single copy leaves that place empty.
 
 ## Circular pattern
 
-Circular pattern is on the assembly toolbar but not available yet: its button stays greyed out.
-To put an instance in each of a ring of holes, use **Replicate**.
+Circular pattern copies instances round an axis: a circular edge, a cylindrical face, a straight
+edge or an Origin axis. **Total angle** with **Equal spacing** spreads the instances over the angle
+(360° shares a full turn); without it, **Angle** is the step between neighbours. **Instances to
+skip** works as in Linear pattern; a Pattern driven pattern has it too.
+
+## Pattern driven pattern
+
+Pattern driven pattern puts a copy of an instance at each instance of a Part Studio pattern: a
+screw in every hole of a patterned row or ring. Place the screw in the pattern's original hole,
+pick it, then click one of the patterned
+holes (or the original hole) on the part. The copies follow the part's pattern, its skipped
+instances too, and move with the part. When the part's pattern changes, **Edit…** and ✓ the
+assembly pattern to follow it.
 
 ## Animate
 

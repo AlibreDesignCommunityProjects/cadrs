@@ -3045,9 +3045,14 @@ fn assembly_tools(tb: &mut ChildSpawnerCommands, t: &Theme) {
                 "shell-tool-linear-pattern",
             ),
             (
-                "circular-pattern",
+                "assembly-circular-pattern",
                 "circular-pattern",
                 "shell-tool-circular-pattern",
+            ),
+            (
+                "assembly-driven-pattern",
+                "sketch-pattern",
+                "shell-tool-driven-pattern",
             ),
         ],
         &[
@@ -3140,6 +3145,7 @@ fn assembly_tools(tb: &mut ChildSpawnerCommands, t: &Theme) {
             // `crate::assembly::mate_dialog`); the rest wait for their milestones.
             let on = crate::assembly::mate_dialog::toolbar_type(name).is_some()
                 || crate::assembly::relation_dialog::toolbar_type(name).is_some()
+                || crate::assembly::instance_pattern::toolbar_type(name).is_some()
                 || matches!(
                     *name,
                     "group"

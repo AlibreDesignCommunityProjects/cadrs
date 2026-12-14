@@ -149,6 +149,8 @@ pub(crate) enum Role {
     /// P3.11: the loft's Start direction and End direction fields.
     LoftStartDirection,
     LoftEndDirection,
+    /// The loft's Path field.
+    LoftPath,
     SplitParts,
     SplitTool,
     // Selects
@@ -177,6 +179,9 @@ pub(crate) enum Role {
     PatternDirection2,
     PatternAxis,
     PatternPath,
+    /// #815: a linear direction's Up to reference.
+    PatternUpTo,
+    PatternUpTo2,
     SkipList,
     MirrorPlane,
     ConnectorOrigin,
@@ -189,6 +194,9 @@ pub(crate) enum Role {
     ConnectorOwner,
     // Selects
     PatternType,
+    /// #815: how a linear direction's instances are spread.
+    PatternSpacing,
+    PatternSpacing2,
     ConnectorOriginType,
     // Numbers
     PatternDistance,
@@ -198,6 +206,16 @@ pub(crate) enum Role {
     PatternAngle,
     PatternScale,
     PatternScaleRuns,
+    /// #815: the extent, the Up to offset and the gap list (text as typed) of each linear
+    /// direction; a curve pattern's start and total distance.
+    PatternExtent,
+    PatternExtent2,
+    PatternUpToOffset,
+    PatternUpToOffset2,
+    PatternGaps,
+    PatternGaps2,
+    PatternCurveStart,
+    PatternCurveTotal,
     ConnectorX,
     ConnectorY,
     ConnectorZ,
@@ -971,6 +989,8 @@ fn card(
         Role::PatternDirection2,
         Role::PatternAxis,
         Role::PatternPath,
+        Role::PatternUpTo,
+        Role::PatternUpTo2,
         Role::SkipList,
         Role::MirrorPlane,
         Role::ConnectorOrigin,
@@ -2268,6 +2288,7 @@ fn on_select(ev: On<SelectChange>, q: Query<&Role>, mut commands: Commands) {
         Role::StartCondition => "Start profile condition",
         Role::EndCondition => "End profile condition",
         Role::PatternType => "Pattern type",
+        Role::PatternSpacing | Role::PatternSpacing2 => "Spacing",
         Role::ConnectorOriginType => {
             // Between entities: its field takes the next picks.
             let field = if i == 1 {
@@ -2533,6 +2554,28 @@ fn on_number(
         return;
     };
     let text = ev.text.trim().to_string();
+    // #815: a gap list, "10; 20; 30".
+    if matches!(role, Role::PatternGaps | Role::PatternGaps2) {
+        let gaps = crate::pattern_dialog::parse_gaps(&text, &units.0, &vars.0);
+        if let Ok(mut s) = q_state.get_mut(ev.entity) {
+            s.error = gaps.is_none();
+            if gaps.is_none() {
+                s.text = text;
+            }
+        }
+        let Some(gaps) = gaps else { return };
+        let enter = ev.enter;
+        change(&mut commands, "Gap list", move |k| {
+            crate::pattern_dialog::set_gaps(k, role, gaps)
+        });
+        if enter {
+            commands.queue(|world: &mut World| {
+                world.resource_mut::<InputFocus>().clear();
+                crate::applied::accept(world);
+            });
+        }
+        return;
+    }
     // Publish geometry's name: text as typed.
     if role == Role::PublishName {
         let enter = ev.enter;
@@ -2912,6 +2955,7 @@ fn on_button(a: On<Activate>, q: Query<&Role>, mut commands: Commands) {
         Ok(Role::SkipClear) => change(&mut commands, "Clear skipped instances", |k| {
             if let FeatureKind::Pattern(x) = k {
                 x.skipped.clear();
+                x.skipped_members.clear();
             }
         }),
         Ok(Role::ConnectorReorient) => change(&mut commands, "Reorient secondary axis", |k| {

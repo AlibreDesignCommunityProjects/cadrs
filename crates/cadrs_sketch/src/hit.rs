@@ -236,6 +236,9 @@ pub fn box_select(
     let inside = |p: Vec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
     let mut out = Vec::new();
     for k in s.curves.keys() {
+        if s.is_reference_curve(k) {
+            continue;
+        }
         let pts: Vec<Vec2> = curve_polyline(s, k).into_iter().map(&to_screen).collect();
         let hit = if crossing {
             pts.windows(2).any(|w| segment_hits_box(w[0], w[1], lo, hi))
@@ -246,8 +249,9 @@ pub fn box_select(
             out.push(Entity::Curve(k));
         }
     }
+    let references = s.reference_points();
     for (k, p) in &s.points {
-        if inside(to_screen(p.pos)) && !s.hidden_point(k) {
+        if inside(to_screen(p.pos)) && !s.hidden_point(k) && !references.contains(&k) {
             out.push(Entity::Point(k));
         }
     }

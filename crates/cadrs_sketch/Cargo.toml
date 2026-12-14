@@ -18,3 +18,4 @@ ttf-parser.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 ron.workspace = true
+rmp-serde.workspace = true

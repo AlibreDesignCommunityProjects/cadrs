@@ -689,3 +689,75 @@ fn replacing_starts_from_the_authors_defaults() {
     assert_eq!(d.of(i).configuration, None);
     assert_eq!(d.of(i).source.element(), a);
 }
+
+/// Replace matches each mate with the part as it will be: one that is that part already keeps its
+/// mate, another part of the same studio is matched in the configuration the instance has, and
+/// one of another studio in its author's defaults.
+#[test]
+fn replacing_matches_the_mates_in_the_right_configuration() {
+    use cadrs_core::assembly::connector::{
+        ConnectorAnchor, EntityRef, MateConnector, implicit_points,
+    };
+    use cadrs_core::assembly::mate::{Mate, MateFeature, MateId, MateKind, MateType};
+    use cadrs_core::assembly::replace::plan_replacing;
+    use cadrs_core::ids::PartId;
+    let mut d = Doc::new();
+    let mut other = d.d.element(d.el).unwrap().clone();
+    other.id = ElementId::new();
+    let b = other.id;
+    d.d.elements.push(other);
+    let (i, ground) = (d.insert(None), d.insert(None));
+    d.run(&d.change(i, vec![d.set("Thick", 20.0)]));
+    let second = PartId::new(PLATE, 7);
+    // (Each studio also has the plate as a second part.)
+    let build = |d: &Doc, e: ElementId| {
+        let mut b = (*rebuild::build(&d.d.element(e)?.active_features())).clone();
+        let mut p = b.part(PLATE_PART)?.clone();
+        p.id = second;
+        b.parts.push(p);
+        Some(std::sync::Arc::new(b))
+    };
+    // A mate on the top, 20 mm up.
+    let solid = build(&d, d.of(i).source.element()).unwrap();
+    let solid = solid.part(PLATE_PART).unwrap().solid.arc();
+    let top = solid
+        .faces
+        .iter()
+        .flat_map(|f| implicit_points(&solid, &EntityRef::Face(f.name)))
+        .find(|p| (p.frame.origin[2].abs() - 20.0).abs() < 1e-6 && p.frame.z[2].abs() > 0.99)
+        .expect("a point on the top");
+    let on = |instance, anchor| MateConnector {
+        instance,
+        anchor,
+        frame: top.frame,
+        flip: false,
+        reorient: 0,
+        edit: Default::default(),
+    };
+    let mate = Mate::new(
+        MateType::Fastened,
+        on(
+            i,
+            ConnectorAnchor::Implicit {
+                point: top.point,
+                owner: top.owner,
+            },
+        ),
+        on(ground, ConnectorAnchor::Frame),
+    );
+    let id = MateId::new();
+    let element = d.asm;
+    d.run(&cadrs_core::assembly::commands::AddMateFeature {
+        element,
+        feature: MateFeature::new(id, "Fastened 1", MateKind::Mate(mate)),
+        poses: vec![],
+    });
+    let plan = |element, part| {
+        let source = InstanceSource::Part { element, part };
+        let (kept, dropped) = plan_replacing(&d.d, d.asm, &[i], source, |e| build(&d, e)).unwrap();
+        (kept.len(), dropped)
+    };
+    assert_eq!(plan(d.el, PLATE_PART), (0, vec![]), "it is that part");
+    assert_eq!(plan(d.el, second), (1, vec![]), "at 20 mm still");
+    assert_eq!(plan(b, PLATE_PART), (0, vec![id]), "10 mm there");
+}

@@ -20,8 +20,11 @@
 //! field), `<form>-<k>-checked`, `<form>-<k>-hint`; `<form>-save`, `<form>-reset`; the name
 //! popup `config-preset-popup`.
 
+use bevy::input::ButtonState;
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input_focus::FocusedInput;
 use bevy::prelude::*;
-use bevy::text::FontWeight;
+use bevy::text::{EditableText, FontWeight};
 use cadrs_core::configuration::{
     self as cfg, Choice, ConfigChange, Configuration, EditOwnPreset, InputKind, InputValue,
     OwnPresetEdit, Preset, Resolved,
@@ -33,7 +36,11 @@ use cadrs_sketch::units::Units;
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::menu::ContextMenuAnchor;
 use cadrs_ui::prelude::*;
-use cadrs_ui::{CheckboxChange, NamePopup, NamePopupCommit, Select, SelectChange};
+use cadrs_ui::shortcut_key::ShortcutKey;
+use cadrs_ui::{
+    CheckboxChange, FeatureDialogAccept, FeatureDialogState, NamePopup, NamePopupCommit, Select,
+    SelectChange,
+};
 
 use crate::config_table::{self, ConfigElement, ConfigRole};
 use crate::{ActiveDocument, AppState};
@@ -43,7 +50,9 @@ pub struct ConfigFormPlugin;
 impl Plugin for ConfigFormPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostUpdate, fill_forms.before(bevy::ui::UiSystems::Prepare))
-            .add_systems(Last, leave_taken)
+            .init_resource::<TakenKeys>()
+            .add_systems(Last, do_taken_keys)
+            .add_observer(on_taken_key)
             .add_observer(on_select)
             .add_observer(on_check)
             .add_observer(on_button)
@@ -66,6 +75,10 @@ pub struct ConfigForm {
     pub preview: bool,
     /// The host keeps the values alone: what has a preset's values reads as that preset.
     pub by_values: bool,
+    /// The host takes each change as a step of the document: Ctrl+Z undoes it.
+    pub undoes: bool,
+    /// It is for several that differ: a value as the form shows it still changes some.
+    pub mixed: bool,
 }
 
 impl ConfigForm {
@@ -87,11 +100,18 @@ impl ConfigForm {
             driven: Vec::new(),
             preview: false,
             by_values: false,
+            undoes: false,
+            mixed: false,
         }
     }
 
     pub fn by_values(mut self) -> Self {
         self.by_values = true;
+        self
+    }
+
+    pub fn undoes(mut self) -> Self {
+        self.undoes = true;
         self
     }
 
@@ -282,13 +302,16 @@ fn fill(world: &mut World, form: Entity) {
         if let Some(mut n) = world.get_mut::<Node>(e) {
             n.display = if empty { Display::None } else { Display::Flex };
         }
-        // Enter took the value: the field is left, once this frame's other readers of the key
-        // (a dialog's own Enter) have seen it was a field's.
+        // Enter took the value: the new field has the focus the old one had.
         if let Some(name) = focused {
-            let mut q = world.query_filtered::<(Entity, &Name), With<cadrs_ui::TextInputField>>();
-            let field = q.iter(world).find(|(_, n)| **n == name).map(|(e, _)| e);
-            if let Some(field) = field {
-                world.entity_mut(field).insert(Taken);
+            let mut q = world
+                .query_filtered::<(Entity, &Name, &EditableText), With<cadrs_ui::TextInputField>>();
+            let field = q
+                .iter(world)
+                .find(|(_, n, _)| **n == name)
+                .map(|(e, _, t)| (e, Taken(t.value().to_string())));
+            if let Some((field, taken)) = field {
+                world.entity_mut(field).insert(taken);
                 world
                     .resource_mut::<bevy::input_focus::InputFocus>()
                     .set(field, bevy::input_focus::FocusCause::Navigated);
@@ -309,20 +332,73 @@ fn focused_in(world: &World, part: Entity) -> Option<Name> {
     world.get::<Name>(focus).cloned()
 }
 
-/// A field whose value was just taken: the keys go back to the app (Ctrl+Z undoes the value).
+/// A focused field whose value was taken, with its text. Until something is typed, Enter is the
+/// dialog's ✓, and Ctrl+Z and Ctrl+Y are the document's where it holds the value
+/// ([`ConfigForm::undoes`]).
 #[derive(Component)]
-struct Taken;
+struct Taken(String);
 
-fn leave_taken(
-    focus: Option<ResMut<bevy::input_focus::InputFocus>>,
-    q: Query<Entity, With<Taken>>,
-    mut commands: Commands,
+/// What a key on a [`Taken`] field of a form (`.0`) asks for: done at the end of the frame, when
+/// no one else reads the key any more.
+#[derive(Resource, Debug, Default)]
+struct TakenKeys(Vec<(Entity, TakenKey)>);
+
+#[derive(Debug, Clone, Copy)]
+enum TakenKey {
+    Accept,
+    Undo,
+    Redo,
+}
+
+fn on_taken_key(
+    ev: On<FocusedInput<KeyboardInput>>,
+    q: Query<(&EditableText, &Taken)>,
+    keys: Res<ButtonInput<KeyCode>>,
+    (q_up, q_forms): (Query<&ChildOf>, Query<(), With<ConfigForm>>),
+    mut asked: ResMut<TakenKeys>,
 ) {
-    let Some(mut focus) = focus else { return };
-    for e in &q {
-        commands.entity(e).remove::<Taken>();
-        if focus.get() == Some(e) {
-            focus.clear();
+    let Ok((text, taken)) = q.get(ev.focused_entity) else {
+        return;
+    };
+    if ev.input.state != ButtonState::Pressed || text.value() != taken.0.as_str() {
+        return;
+    }
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let key = match ev.input.shortcut_code() {
+        KeyCode::Enter | KeyCode::NumpadEnter if !ev.input.repeat => TakenKey::Accept,
+        KeyCode::KeyZ if ctrl && shift => TakenKey::Redo,
+        KeyCode::KeyZ if ctrl => TakenKey::Undo,
+        KeyCode::KeyY if ctrl => TakenKey::Redo,
+        _ => return,
+    };
+    // (Of the form: the field itself may be built again before the frame ends.)
+    let mut up = q_up.iter_ancestors(ev.focused_entity);
+    if let Some(form) = up.find(|e| q_forms.contains(*e)) {
+        asked.0.push((form, key));
+    }
+}
+
+fn do_taken_keys(world: &mut World) {
+    for (form, key) in std::mem::take(&mut world.resource_mut::<TakenKeys>().0) {
+        let Some(undoes) = world.get::<ConfigForm>(form).map(|f| f.undoes) else {
+            continue;
+        };
+        match key {
+            TakenKey::Accept => {
+                let up =
+                    std::iter::successors(Some(form), |e| Some(world.get::<ChildOf>(*e)?.parent()));
+                let valid =
+                    |e: &Entity| world.get::<FeatureDialogState>(*e).is_some_and(|d| d.valid);
+                let dialog = up.into_iter().find(valid);
+                if let Some(entity) = dialog {
+                    world.trigger(FeatureDialogAccept { entity });
+                    world.flush();
+                }
+            }
+            TakenKey::Undo if undoes => crate::document::undo_step(world),
+            TakenKey::Redo if undoes => crate::document::redo_step(world),
+            _ => {}
         }
     }
 }
@@ -755,7 +831,19 @@ pub(crate) fn typed(world: &mut World, form: Entity, input: ConfigInputId, text:
         return;
     };
     let units = world.resource::<ActiveDocument>().doc.units;
+    let shown = f.configuration.complete(&f.choice.values);
+    let shown = shown.get(input).filter(|_| !f.mixed).cloned();
     match i.parse(text, &units) {
+        // What it is already: no step, and the field shows it (not what was refused before).
+        Ok(x) if shown == Some(InputValue::Number(x)) => {
+            let mut q = world.query::<(&ChildOf, &Part, &mut PartKey)>();
+            for (up, part, mut key) in q.iter_mut(world) {
+                if up.parent() == form && *part == Part::Input(input) {
+                    key.0.clear();
+                }
+            }
+            fill(world, form);
+        }
         Ok(x) => make(
             world,
             form,

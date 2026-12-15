@@ -3979,6 +3979,8 @@ asm-relation-pitch-label = Pitch
 asm-replace-one-mate-removed = 1 constraint removed (no matching geometry)
 # { $count } is how many mates were removed (2 or more).
 asm-replace-mates-removed = { $count } constraints removed (no matching geometry)
+asm-replace-already = Already this part: nothing changes
+asm-replace-not-in-configuration = This part isn't in the configuration it would come in
 asm-replace-choose-part = Choose the part to replace them with
 # { $count } is how many mates the replacement keeps.
 asm-replace-mates-kept = Constraints kept: { $count }

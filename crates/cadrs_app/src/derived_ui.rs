@@ -1742,6 +1742,7 @@ fn spawn_body(
                     values.clone().into(),
                 )
                 .by_values()
+                .undoes()
                 .bundle(),
             );
         });

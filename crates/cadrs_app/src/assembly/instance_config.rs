@@ -110,7 +110,15 @@ fn form(
     let (el, choice) = crate::configuration_ui::instances_studio(world, assembly, instances)?;
     let doc = &world.resource::<ActiveDocument>().doc;
     let a = doc.element(assembly)?.assembly_model()?;
-    let mut f = ConfigForm::new(FORM, &el, choice);
+    let mut f = ConfigForm::new(FORM, &el, choice).undoes();
+    let mut all = instances.iter().filter_map(|i| a.instance(*i));
+    f.mixed = all.next().is_some_and(|first| {
+        all.any(|i| {
+            let choice =
+                |i: &cadrs_core::assembly::Instance| i.configuration.as_ref().map(|c| c.choice());
+            choice(i) != choice(first)
+        })
+    });
     f.driven = instances
         .iter()
         .filter_map(|i| a.instance(*i))

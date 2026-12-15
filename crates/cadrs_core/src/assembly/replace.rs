@@ -16,11 +16,12 @@ use super::connector::{
     implicit_points, resolve_implicit, surface_of,
 };
 use super::mate::{MateFeature, MateId, MateKind};
-use super::{Assembly, InstanceId, InstanceSource};
+use super::{Assembly, Instance, InstanceId, InstanceSource};
 use crate::command::{Command, CommandError, Scope};
 use crate::configuration::{InstanceConfiguration, ParamTarget};
 use crate::document::Document;
 use crate::ids::ElementId;
+use crate::rebuild::Build;
 use crate::solid::Solid;
 
 /// Distance (mm) and direction tolerances of a geometric match.
@@ -184,28 +185,27 @@ pub fn match_connector(c: &MateConnector, old: &Solid, new: &Solid) -> Option<Ma
     }
 }
 
-/// What replacing `instances` of `asm` with parts `new` (its solid, per instance) does to the
-/// mates: the mates whose connectors all match, rewritten, and the ones to remove.
-/// `old` gives each instance's current source solid.
+/// What replacing instances of `asm` does to the mates: the mates whose connectors all match,
+/// rewritten, and the ones to remove. `new` gives the solid each replaced instance gets, `old`
+/// each instance's current one.
 pub fn plan(
     asm: &Assembly,
-    instances: &[InstanceId],
     old: &HashMap<InstanceId, Arc<Solid>>,
-    new: &Solid,
+    new: &HashMap<InstanceId, Arc<Solid>>,
 ) -> (Vec<MateFeature>, Vec<MateId>) {
     let mut kept = Vec::new();
     let mut dropped = Vec::new();
     for f in &asm.mates {
         let MateKind::Mate(m) = &f.kind else { continue };
-        if !m.all_connectors().any(|c| instances.contains(&c.instance)) {
+        if !m.all_connectors().any(|c| new.contains_key(&c.instance)) {
             continue;
         }
         let mut m2 = m.clone();
         let mut ok = true;
         for c in m2.connectors.iter_mut().chain(m2.tabs.iter_mut()) {
-            if !instances.contains(&c.instance) {
+            let Some(new) = new.get(&c.instance) else {
                 continue;
-            }
+            };
             let Some(o) = old.get(&c.instance) else {
                 ok = false;
                 break;
@@ -228,6 +228,83 @@ pub fn plan(
         }
     }
     (kept, dropped)
+}
+
+/// Instance `i` replaced by `source`, a part of a Part Studio of `doc`. `None`: it is that part
+/// already and stays as it is.
+///
+/// A part of another studio comes as its author has new uses start, as Insert brings it; another
+/// part of the same studio stays in the configuration the instance has.
+pub fn replaced(doc: &Document, i: &Instance, source: InstanceSource) -> Option<Instance> {
+    let studio = source.element();
+    let same = studio_of(i) == studio;
+    if same && i.source.part() == source.part() {
+        return None;
+    }
+    let mut new = i.clone();
+    new.source = source;
+    if !same {
+        new.link = None;
+        new.configuration_exprs.clear();
+        new.configuration = doc
+            .element(studio)
+            .map(|e| &e.configuration)
+            .filter(|c| !c.is_empty())
+            .map(|c| InstanceConfiguration::chosen(studio, c.starting()));
+    }
+    if let (InstanceSource::Part { element, .. }, Some(c)) = (&mut new.source, &new.configuration) {
+        *element = c.copy_id();
+    }
+    Some(new)
+}
+
+/// The tab an instance's part is of, whatever its configuration.
+fn studio_of(i: &Instance) -> ElementId {
+    i.configuration
+        .as_ref()
+        .map_or(i.source.element(), |c| c.studio)
+}
+
+/// The [`plan`] of replacing `instances` of assembly `element` by `source`: each is matched with
+/// the part as it will be there ([`replaced`]), and one that stays as it is keeps its mates
+/// untouched. `None`: the part isn't in the configuration an instance would have.
+pub fn plan_replacing(
+    doc: &Document,
+    element: ElementId,
+    instances: &[InstanceId],
+    source: InstanceSource,
+    mut build_of: impl FnMut(ElementId) -> Option<Arc<Build>>,
+) -> Option<(Vec<MateFeature>, Vec<MateId>)> {
+    let asm = doc.element(element)?.assembly_model()?;
+    let part = source.part()?;
+    let old = super::source_solids(asm, &mut build_of);
+    let mut builds: HashMap<ElementId, Arc<Build>> = HashMap::new();
+    let mut new: HashMap<InstanceId, Arc<Solid>> = HashMap::new();
+    for id in instances {
+        let Some(n) = asm.instance(*id).and_then(|i| replaced(doc, i, source)) else {
+            continue;
+        };
+        let el = n.source.element();
+        let build = match builds.get(&el) {
+            Some(b) => b.clone(),
+            None => {
+                let b = match &n.configuration {
+                    // (A configuration nothing uses yet has no copy to build.)
+                    Some(c) if doc.element(el).is_none() => {
+                        let src = doc.element(c.studio)?;
+                        let (features, _) =
+                            crate::derived::source_state(src, Some(&c.values), &doc.units);
+                        crate::rebuild::build(&features)
+                    }
+                    _ => build_of(el)?,
+                };
+                builds.insert(el, b.clone());
+                b
+            }
+        };
+        new.insert(*id, build.part(part)?.solid.arc());
+    }
+    Some(plan(asm, &old, &new))
 }
 
 /// **Replace instances** (X15): `instances` take `source` (a part of a Part Studio), numbered
@@ -275,14 +352,11 @@ impl Command for ReplaceInstances {
                 "the part is not in a Part Studio of this document".into(),
             ));
         }
-        // A configured part comes as its author has new uses start, as Insert brings it.
-        let configuration = doc
-            .element(studio)
-            .map(|e| &e.configuration)
-            .filter(|c| !c.is_empty())
-            .map(|c| InstanceConfiguration::chosen(studio, c.starting()));
         let doc_id = doc.id;
-        let asm = assembly_mut(doc, self.element)?;
+        let asm = doc
+            .element(self.element)
+            .and_then(|e| e.assembly_model())
+            .ok_or_else(|| CommandError::Invalid("not an assembly".into()))?;
         if self.instances.is_empty() {
             return Err(CommandError::Invalid("no instances".into()));
         }
@@ -296,35 +370,22 @@ impl Command for ReplaceInstances {
                 ));
             }
         }
+        let new: Vec<Instance> = self
+            .instances
+            .iter()
+            .filter_map(|id| replaced(doc, asm.instance(*id)?, self.source))
+            .collect();
+        let moved: Vec<InstanceId> = new
+            .iter()
+            .filter(|n| asm.instance(n.id).is_some_and(|i| studio_of(i) != studio))
+            .map(|n| n.id)
+            .collect();
+        let asm = assembly_mut(doc, self.element)?;
         let had = asm.instances.iter().any(|i| i.configuration.is_some());
-        let mut moved = Vec::new();
-        for id in &self.instances {
-            let Some(old) = asm.instance(*id).cloned() else {
-                continue;
-            };
-            let from = old
-                .configuration
-                .as_ref()
-                .map_or(old.source.element(), |c| c.studio);
-            if from == studio && old.source.part() == self.source.part() {
-                continue;
-            }
-            let mut new = old;
-            new.source = self.source;
-            // (Another part of the same studio stays in the configuration it has.)
-            if from != studio {
-                new.configuration = configuration.clone();
-                new.configuration_exprs.clear();
-                moved.push(*id);
-            }
-            if let (InstanceSource::Part { element, .. }, Some(c)) =
-                (&mut new.source, &new.configuration)
-            {
-                *element = c.copy_id();
-            }
-            new.index = asm.next_index_of(doc_id, &new);
-            if let Some(i) = asm.instance_mut(*id) {
-                *i = new;
+        for mut n in new {
+            n.index = asm.next_index_of(doc_id, &n);
+            if let Some(i) = asm.instance_mut(n.id) {
+                *i = n;
             }
         }
         crate::configuration::show_bom_column(asm, had);

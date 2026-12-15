@@ -865,6 +865,14 @@ mod tests {
     use cadrs_core::Document;
     use cadrs_mcp::Call;
 
+    /// A new document with an Assembly tab, "Assembly 1", added.
+    fn doc_with_assembly() -> Document {
+        let mut doc = Document::new("Doc");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
+        doc
+    }
+
     fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
         serde_json::from_value(v).unwrap()
     }
@@ -877,7 +885,7 @@ mod tests {
     /// list picks the plate's size, a width and the assembly's part number.
     fn kit() -> World {
         let mut w = World::new();
-        w.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        w.insert_resource(ActiveDocument::new(doc_with_assembly()));
         w.init_resource::<crate::WorkspaceUnits>();
         let sketch = call(
             &mut w,
@@ -901,7 +909,7 @@ mod tests {
         call(
             &mut w,
             Call::InsertInstance(p(json!({
-                "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 1",
+                "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 1",
                 "fixed": true,
             }))),
         );
@@ -979,7 +987,7 @@ mod tests {
         let r = call(
             &mut w,
             Call::SetProperties(p(json!({
-                "tab": "Part Studio 1", "part": "Part 1",
+                "tab": "CAD Studio 1", "part": "Part 1",
                 "values": { "Part number": "PL-0", "Vendor": null },
             }))),
         );

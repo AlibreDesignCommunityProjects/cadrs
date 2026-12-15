@@ -1355,6 +1355,9 @@ mod tests {
     #[test]
     fn undoing_a_tab_delete_reactivates_the_tab() {
         let mut d = ActiveDocument::new(Document::new("Doc"));
+        d.doc
+            .elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
         let asm = d.doc.elements[1].id;
         d.set_active(asm);
         d.execute(&DeleteElement { id: asm }).unwrap();
@@ -1371,6 +1374,9 @@ mod tests {
     #[test]
     fn a_read_only_document_refuses_edits() {
         let mut d = ActiveDocument::new(Document::new("Doc"));
+        d.doc
+            .elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
         let ps = d.doc.elements[0].id;
         d.read_only = Some("V1 of Doc".into());
         let before = d.doc.clone();

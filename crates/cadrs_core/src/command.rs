@@ -635,7 +635,7 @@ mod scope_tests {
         h.undo(&mut doc);
         h.undo(&mut doc);
         assert_eq!(doc.name, "Doc");
-        assert_eq!(doc.elements[0].name, "Part Studio 1");
+        assert_eq!(doc.elements[0].name, "CAD Studio 1");
         assert!(doc.elements[0].features().is_empty());
     }
 

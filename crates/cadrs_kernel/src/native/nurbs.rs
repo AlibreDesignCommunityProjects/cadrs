@@ -3020,14 +3020,14 @@ mod tests {
                 let e = c.extended(a, b).expect("it extends");
                 let (ea, eb) = e.range();
                 assert!(
-                    (ea - a).abs() < 1e-12 && (eb - b).abs() < 1e-12,
+                    (ea - a).abs() < tol::ROUNDOFF_FINE && (eb - b).abs() < tol::ROUNDOFF_FINE,
                     "{ea} {eb}"
                 );
                 assert_eq!(e.knots.len(), e.cps.len() + e.degree + 1);
                 for i in 0..=40 {
                     let u = a + (b - a) * i as f64 / 40.0;
                     let d = (e.point(u) - c.point(u)).norm();
-                    assert!(d < 1e-9, "{d} at {u} of {a}..{b}");
+                    assert!(d < tol::ROUNDOFF, "{d} at {u} of {a}..{b}");
                 }
             }
         }

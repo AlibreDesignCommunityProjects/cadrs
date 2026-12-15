@@ -3916,12 +3916,15 @@ mod tests {
                         let e = c.extended(a, b).expect("weights stay positive");
                         assert_eq!(e.range(), (a, b));
                         assert!(e.is_clamped());
-                        assert!((dehom(&e.cps[0]) - c.point(a)).norm() < 1e-12);
-                        assert!((dehom(&e.cps[e.cps.len() - 1]) - c.point(b)).norm() < 1e-12);
+                        assert!((dehom(&e.cps[0]) - c.point(a)).norm() < tol::ROUNDOFF_FINE);
+                        assert!(
+                            (dehom(&e.cps[e.cps.len() - 1]) - c.point(b)).norm()
+                                < tol::ROUNDOFF_FINE
+                        );
                         for i in 0..=40 {
                             let t = a + (b - a) * i as f64 / 40.0;
                             let d = (e.point(t) - c.point(t)).norm();
-                            assert!(d < 1e-12, "degree {p} at {t}: {d} apart");
+                            assert!(d < tol::ROUNDOFF_FINE, "degree {p} at {t}: {d} apart");
                         }
                     }
                 }

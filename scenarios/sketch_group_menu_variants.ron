@@ -1,0 +1,40 @@
+// #911: with the toolbar's tabs, the sketch's Modify group shows its first four tools, and
+// the pattern button is in the group's menu alone. The menu lists a button's variants in its
+// place, so Circular pattern can be chosen there (it listed Linear pattern only). A vertical
+// line from (30, -5) to (30, 5) patterned 4 round the origin reaches y = 30.
+Scenario(
+    start: Some("document"),
+    toolbar_tabs: true,
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        Key("L"),
+        ClickWorld(30, -5),
+        ClickWorld(30, 5),
+        Key("Escape"),
+        Key("Escape"),
+        ExpectNear("sketch-max-y", 5, 0.3),
+        DragWorld(26, -8, 34, 8),
+        Click(ui("toolbar-tabs-sketch-modify")),
+        Wait(5),
+        Hover(ui("toolbar-group-modify")),
+        WaitFor("sketch-variant-circular-pattern"),
+        // The other buttons' variants are there too.
+        WaitFor("sketch-variant-linear-pattern"),
+        WaitFor("sketch-variant-slot"),
+        Click(ui("sketch-variant-circular-pattern")),
+        WaitFor("sketch-pattern-dialog"),
+        ExpectText("sketch-pattern-entities", "1"),
+        Click(ui("sketch-pattern-count-field")),
+        Key("Ctrl+A"),
+        Type("4"),
+        Key("Enter"),
+        Click(ui("sketch-pattern-dialog-accept")),
+        ExpectValue("sketch-patterns", 1),
+        ExpectNear("sketch-max-y", 30, 0.3),
+        ExpectNear("sketch-min-x", -30, 0.3),
+    ],
+)

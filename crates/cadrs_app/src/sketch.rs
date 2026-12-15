@@ -2059,25 +2059,9 @@ fn on_tool_button(
     }
 }
 
-/// The pointer came over a tool button with variants: its menu opens, to choose one.
-fn on_tool_button_hover(
-    ev: On<cadrs_ui::HoverMenuRequested>,
-    q: Query<(
-        &SketchToolButton,
-        &ComputedNode,
-        &bevy::ui::UiGlobalTransform,
-    )>,
-    theme: Res<Theme>,
-    mut commands: Commands,
-) {
-    let Ok((SketchToolButton::Tool(t), node, transform)) = q.get(ev.entity) else {
-        return;
-    };
-    let variants = tool_variants(t.family());
-    if variants.is_empty() {
-        return;
-    }
-    let constraints = matches!(t, SketchTool::Constrain(_));
+/// A tool button's ▾ menu: the variants of its family.
+fn variants_menu(family: SketchTool) -> Menu {
+    let constraints = matches!(family, SketchTool::Constrain(_));
     let width = if constraints { 225.0 } else { 190.0 };
     // Shortcuts as keycaps, like Onshape's tool menus.
     let mut menu = Menu::new("sketch-tool-menu")
@@ -2092,7 +2076,7 @@ fn on_tool_button_hover(
             .strong_icons()
             .keycap_shortcuts();
     }
-    for (name, variant, label, icon_name, key) in variants {
+    for (name, variant, label, icon_name, key) in tool_variants(family) {
         let mut item = MenuItem::new(*name, tr(label))
             .icon(*icon_name)
             .disabled(variant.is_none());
@@ -2101,6 +2085,67 @@ fn on_tool_button_hover(
         }
         menu = menu.item(item);
     }
+    menu
+}
+
+/// The variants menu of a family whose button stands in a toolbar group, for the group's own
+/// menu to list ([`cadrs_ui::ToolSubmenu`] takes a plain function).
+fn group_submenu(family: SketchTool) -> Option<fn() -> Menu> {
+    use SketchTool as T;
+    Some(match family {
+        T::Line => || variants_menu(T::Line),
+        T::CornerRectangle => || variants_menu(T::CornerRectangle),
+        T::Circle => || variants_menu(T::Circle),
+        T::Arc => || variants_menu(T::Arc),
+        T::Polygon => || variants_menu(T::Polygon),
+        T::Spline => || variants_menu(T::Spline),
+        T::Fillet => || variants_menu(T::Fillet),
+        T::Trim => || variants_menu(T::Trim),
+        T::Offset => || variants_menu(T::Offset),
+        T::Pattern => || variants_menu(T::Pattern),
+        _ => return None,
+    })
+}
+
+/// A variant picked in the group's menu (#911: Circular pattern, whose button the group's
+/// menu stands in for) becomes the active tool and the button's.
+fn on_group_variant(
+    ev: On<cadrs_ui::ToolMenuPick>,
+    q: Query<&SketchToolButton>,
+    mut commands: Commands,
+) {
+    let Ok(SketchToolButton::Tool(current)) = q.get(ev.entity) else {
+        return;
+    };
+    let Some(tool) = tool_variants(current.family())
+        .iter()
+        .find(|v| v.0 == ev.item)
+        .and_then(|v| v.1)
+    else {
+        return;
+    };
+    let button = ev.entity;
+    commands.queue(move |world: &mut World| choose_variant(world, button, tool));
+}
+
+/// The pointer came over a tool button with variants: its menu opens, to choose one.
+fn on_tool_button_hover(
+    ev: On<cadrs_ui::HoverMenuRequested>,
+    q: Query<(
+        &SketchToolButton,
+        &ComputedNode,
+        &bevy::ui::UiGlobalTransform,
+    )>,
+    theme: Res<Theme>,
+    mut commands: Commands,
+) {
+    let Ok((SketchToolButton::Tool(t), node, transform)) = q.get(ev.entity) else {
+        return;
+    };
+    if tool_variants(t.family()).is_empty() {
+        return;
+    }
+    let menu = variants_menu(t.family());
     // Opened at the window root: the toolbar row clips its children.
     let s = node.inverse_scale_factor();
     let left = (transform.translation.x - node.size().x / 2.0) * s;
@@ -2865,6 +2910,13 @@ fn spawn_sketch_tool(
     if dropdown {
         // Its menu opens as the pointer comes over it ([`on_tool_button_hover`]).
         spawned.insert(cadrs_ui::HoverMenu);
+        if let SketchToolButton::Tool(tool) = button
+            && let Some(menu) = group_submenu(tool.family())
+        {
+            spawned
+                .insert(cadrs_ui::ToolSubmenu(menu))
+                .observe(on_group_variant);
+        }
     }
 }
 

@@ -360,7 +360,7 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
                 ))
                 .item(MenuItem::new(
                     "viewport-toggle-planes",
-                    tr(if planes_shown {
+                    tr(if planes_shown || all_planes.0 {
                         "view-ctx-hide-planes"
                     } else {
                         "view-ctx-show-planes"

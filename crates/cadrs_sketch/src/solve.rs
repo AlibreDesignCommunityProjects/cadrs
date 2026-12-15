@@ -1247,15 +1247,7 @@ impl System {
                     return;
                 };
                 let mirror = |p: PointId| crate::geom::mirror_point(s.pos(p), p0, p1);
-                // Pairs each end of the first with the nearer end of the second's mirror image.
-                let ends = |x: (PointId, PointId), y: (PointId, PointId)| {
-                    let m = mirror(x.0);
-                    if m.distance(s.pos(y.0)) <= m.distance(s.pos(y.1)) {
-                        [(x.0, y.0), (x.1, y.1)]
-                    } else {
-                        [(x.0, y.1), (x.1, y.0)]
-                    }
-                };
+                let ends = |x, y| symmetric_ends(s, x, y, (p0, p1));
                 let pairs: Vec<(PointId, PointId)> = match (ca.kind, cb.kind) {
                     (CurveKind::Line { a: a1, b: b1 }, CurveKind::Line { a: a2, b: b2 }) => {
                         ends((a1, b1), (a2, b2)).to_vec()
@@ -2151,6 +2143,21 @@ fn self_pos(s: &Sketch, p: PointRef) -> Vec2 {
     match p {
         PointRef::Point(id) => s.pos(id),
         PointRef::Origin => Vec2::ZERO,
+    }
+}
+
+/// Pairs each end of curve `x` with the nearer end of curve `y`, its mirror image in `axis`.
+pub(crate) fn symmetric_ends(
+    s: &Sketch,
+    x: (PointId, PointId),
+    y: (PointId, PointId),
+    axis: (Vec2, Vec2),
+) -> [(PointId, PointId); 2] {
+    let m = crate::geom::mirror_point(s.pos(x.0), axis.0, axis.1);
+    if m.distance(s.pos(y.0)) <= m.distance(s.pos(y.1)) {
+        [(x.0, y.0), (x.1, y.1)]
+    } else {
+        [(x.0, y.1), (x.1, y.0)]
     }
 }
 

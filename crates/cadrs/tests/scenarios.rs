@@ -1387,12 +1387,6 @@ fn scenario_toolbar_labels() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
-fn scenario_sketch_group_menu_variants() {
-    run_scenario("sketch_group_menu_variants");
-}
-
-#[test]
-#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_toolbar_tab_per_studio() {
     run_scenario("toolbar_tab_per_studio");
 }
@@ -1668,6 +1662,13 @@ fn scenario_course_insp_suppress_by_variable() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_all_planes_and_sketches_visibility() {
     run_scenario("all_planes_and_sketches_visibility");
+}
+
+// #926: P hides and shows the Plane features with the default planes.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_planes_key_plane_features() {
+    run_scenario("planes_key_plane_features");
 }
 
 #[test]

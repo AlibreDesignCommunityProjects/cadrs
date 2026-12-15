@@ -2059,8 +2059,44 @@ fn on_tool_button(
     }
 }
 
-/// A tool button's ▾ menu: the variants of its family.
-fn variants_menu(family: SketchTool) -> Menu {
+/// The pointer came over a tool button with variants: its menu opens, to choose one.
+fn on_tool_button_hover(
+    ev: On<cadrs_ui::HoverMenuRequested>,
+    q: Query<(
+        &SketchToolButton,
+        &ComputedNode,
+        &bevy::ui::UiGlobalTransform,
+    )>,
+    theme: Res<Theme>,
+    mut commands: Commands,
+) {
+    let Ok((SketchToolButton::Tool(t), node, transform)) = q.get(ev.entity) else {
+        return;
+    };
+    let Some(menu) = variant_menu(t.family()) else {
+        return;
+    };
+    // Opened at the window root: the toolbar row clips its children.
+    let s = node.inverse_scale_factor();
+    let left = (transform.translation.x - node.size().x / 2.0) * s;
+    let bottom = (transform.translation.y + node.size().y / 2.0) * s;
+    let anchor = cadrs_ui::open_hover_menu(
+        &mut commands,
+        ev.entity,
+        Vec2::new(left, bottom + 2.0),
+        menu.build(&theme),
+    );
+    commands
+        .entity(anchor)
+        .insert((ToolMenuFor(ev.entity), DespawnOnExit(AppState::Document)));
+}
+
+/// A tool button's ▾ menu of its family's variants; `None` for a tool without variants.
+fn variant_menu(family: SketchTool) -> Option<Menu> {
+    let variants = tool_variants(family);
+    if variants.is_empty() {
+        return None;
+    }
     let constraints = matches!(family, SketchTool::Constrain(_));
     let width = if constraints { 225.0 } else { 190.0 };
     // Shortcuts as keycaps, like Onshape's tool menus.
@@ -2076,7 +2112,7 @@ fn variants_menu(family: SketchTool) -> Menu {
             .strong_icons()
             .keycap_shortcuts();
     }
-    for (name, variant, label, icon_name, key) in tool_variants(family) {
+    for (name, variant, label, icon_name, key) in variants {
         let mut item = MenuItem::new(*name, tr(label))
             .icon(*icon_name)
             .disabled(variant.is_none());
@@ -2085,80 +2121,45 @@ fn variants_menu(family: SketchTool) -> Menu {
         }
         menu = menu.item(item);
     }
-    menu
+    Some(menu)
 }
 
-/// The variants menu of a family whose button stands in a toolbar group, for the group's own
-/// menu to list ([`cadrs_ui::ToolSubmenu`] takes a plain function).
-fn group_submenu(family: SketchTool) -> Option<fn() -> Menu> {
-    use SketchTool as T;
-    Some(match family {
-        T::Line => || variants_menu(T::Line),
-        T::CornerRectangle => || variants_menu(T::CornerRectangle),
-        T::Circle => || variants_menu(T::Circle),
-        T::Arc => || variants_menu(T::Arc),
-        T::Polygon => || variants_menu(T::Polygon),
-        T::Spline => || variants_menu(T::Spline),
-        T::Fillet => || variants_menu(T::Fillet),
-        T::Trim => || variants_menu(T::Trim),
-        T::Offset => || variants_menu(T::Offset),
-        T::Pattern => || variants_menu(T::Pattern),
-        _ => return None,
-    })
-}
-
-/// A variant picked in the group's menu (#911: Circular pattern, whose button the group's
-/// menu stands in for) becomes the active tool and the button's.
-fn on_group_variant(
-    ev: On<cadrs_ui::ToolMenuPick>,
-    q: Query<&SketchToolButton>,
-    mut commands: Commands,
-) {
-    let Ok(SketchToolButton::Tool(current)) = q.get(ev.entity) else {
-        return;
-    };
-    let Some(tool) = tool_variants(current.family())
-        .iter()
-        .find(|v| v.0 == ev.item)
-        .and_then(|v| v.1)
-    else {
-        return;
-    };
-    let button = ev.entity;
-    commands.queue(move |world: &mut World| choose_variant(world, button, tool));
-}
-
-/// The pointer came over a tool button with variants: its menu opens, to choose one.
-fn on_tool_button_hover(
-    ev: On<cadrs_ui::HoverMenuRequested>,
-    q: Query<(
-        &SketchToolButton,
-        &ComputedNode,
-        &bevy::ui::UiGlobalTransform,
-    )>,
-    theme: Res<Theme>,
-    mut commands: Commands,
-) {
-    let Ok((SketchToolButton::Tool(t), node, transform)) = q.get(ev.entity) else {
-        return;
-    };
-    if tool_variants(t.family()).is_empty() {
-        return;
+/// The variants of a grouped button's family, for its group's menu to list in the button's
+/// place (#911): that menu showed only the variant the button was on.
+fn group_submenu(family: SketchTool) -> Option<cadrs_ui::ToolSubmenu> {
+    fn of(family: SketchTool) -> Menu {
+        variant_menu(family).unwrap_or_else(|| Menu::new("sketch-tool-menu"))
     }
-    let menu = variants_menu(t.family());
-    // Opened at the window root: the toolbar row clips its children.
-    let s = node.inverse_scale_factor();
-    let left = (transform.translation.x - node.size().x / 2.0) * s;
-    let bottom = (transform.translation.y + node.size().y / 2.0) * s;
-    let anchor = cadrs_ui::open_hover_menu(
-        &mut commands,
-        ev.entity,
-        Vec2::new(left, bottom + 2.0),
-        menu.build(&theme),
-    );
-    commands
-        .entity(anchor)
-        .insert((ToolMenuFor(ev.entity), DespawnOnExit(AppState::Document)));
+    let menu: fn() -> Menu = match family {
+        SketchTool::Line => || of(SketchTool::Line),
+        SketchTool::CornerRectangle => || of(SketchTool::CornerRectangle),
+        SketchTool::Circle => || of(SketchTool::Circle),
+        SketchTool::Arc => || of(SketchTool::Arc),
+        SketchTool::Polygon => || of(SketchTool::Polygon),
+        SketchTool::Spline => || of(SketchTool::Spline),
+        SketchTool::Fillet => || of(SketchTool::Fillet),
+        SketchTool::Trim => || of(SketchTool::Trim),
+        SketchTool::Offset => || of(SketchTool::Offset),
+        SketchTool::Pattern => || of(SketchTool::Pattern),
+        _ => return None,
+    };
+    Some(cadrs_ui::ToolSubmenu(menu))
+}
+
+/// A variant picked in the group's menu ([`group_submenu`]): as from the button's own ▾ menu.
+fn on_group_menu_pick(ev: On<cadrs_ui::ToolMenuPick>, mut commands: Commands) {
+    let (button, item) = (ev.entity, ev.item.clone());
+    commands.queue(move |world: &mut World| {
+        let Some(SketchToolButton::Tool(current)) = world.get::<SketchToolButton>(button).copied()
+        else {
+            return;
+        };
+        if let Some((_, Some(tool), ..)) =
+            tool_variants(current.family()).iter().find(|v| v.0 == item)
+        {
+            choose_variant(world, button, *tool);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2910,13 +2911,12 @@ fn spawn_sketch_tool(
     if dropdown {
         // Its menu opens as the pointer comes over it ([`on_tool_button_hover`]).
         spawned.insert(cadrs_ui::HoverMenu);
-        if let SketchToolButton::Tool(tool) = button
-            && let Some(menu) = group_submenu(tool.family())
-        {
-            spawned
-                .insert(cadrs_ui::ToolSubmenu(menu))
-                .observe(on_group_variant);
-        }
+    }
+    if dropdown
+        && let SketchToolButton::Tool(tool) = button
+        && let Some(submenu) = group_submenu(tool.family())
+    {
+        spawned.insert(submenu).observe(on_group_menu_pick);
     }
 }
 
@@ -3960,5 +3960,69 @@ mod toolbar_tests {
         for (b, disabled) in buttons {
             assert_eq!(disabled, !b.implemented(), "{b:?}");
         }
+    }
+
+    /// #911: a group's menu lists a button's variants (the button's [`cadrs_ui::ToolSubmenu`]),
+    /// and one picked there becomes the tool.
+    #[test]
+    fn a_groups_menu_reaches_every_variant() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Theme::default())
+            .init_resource::<ActiveSketchTool>();
+        let theme = Theme::default();
+        app.world_mut()
+            .commands()
+            .spawn(Node::default())
+            .with_children(|tb| sketch_toolbar(tb, &theme));
+        app.world_mut().flush();
+        let mut q = app
+            .world_mut()
+            .query::<(Entity, &SketchToolButton, Option<&cadrs_ui::ToolSubmenu>)>();
+        let buttons: Vec<_> = q
+            .iter(app.world())
+            .map(|(e, b, m)| (e, *b, m.copied()))
+            .collect();
+        let mut pattern = None;
+        let mut grouped = 0;
+        for (e, b, submenu) in buttons {
+            let SketchToolButton::Tool(t) = b else {
+                continue;
+            };
+            let variants = tool_variants(t.family());
+            if variants.is_empty() || matches!(t, SketchTool::Constrain(_)) {
+                assert!(submenu.is_none(), "{t:?}");
+                continue;
+            }
+            let listed: Vec<String> = (submenu.expect("its variants").0)()
+                .into_entries()
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    cadrs_ui::MenuEntry::Item(item) => Some(item.name().to_string()),
+                    _ => None,
+                })
+                .collect();
+            let want: Vec<&str> = variants.iter().map(|v| v.0).collect();
+            assert_eq!(listed, want, "{t:?}");
+            grouped += 1;
+            if t == SketchTool::Pattern {
+                pattern = Some(e);
+            }
+        }
+        assert_eq!(grouped, 10);
+        let pattern = pattern.expect("the Pattern button");
+        app.world_mut().trigger(cadrs_ui::ToolMenuPick {
+            entity: pattern,
+            item: "sketch-variant-circular-pattern".into(),
+        });
+        app.world_mut().flush();
+        assert_eq!(
+            app.world().resource::<ActiveSketchTool>().tool,
+            SketchTool::CircularPattern
+        );
+        assert_eq!(
+            app.world().get::<SketchToolButton>(pattern),
+            Some(&SketchToolButton::Tool(SketchTool::CircularPattern))
+        );
     }
 }

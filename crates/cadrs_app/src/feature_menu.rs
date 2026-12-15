@@ -325,20 +325,24 @@ pub fn set_all_planes_visible(world: &mut World, visible: bool) {
         .set_if_neq(shown);
 }
 
-/// P: hides every plane of the Part Studio when any is shown, else shows them all, Plane
-/// features included (#926).
+/// P (#926): hides every plane of the Part Studio when any is shown, its Plane features too, else
+/// shows them all.
 pub fn toggle_all_planes(world: &mut World) {
-    // The default planes as the view shows them: a document that can't be edited keeps them there.
-    let any_shown = world.resource::<crate::viewport::PlanesVisible>().any()
-        || world
-            .get_resource::<ActiveDocument>()
-            .and_then(|d| d.active_element())
-            .is_some_and(|el| {
-                plane_features(el, world.resource::<crate::parts::PartCache>())
-                    .iter()
-                    .any(|f| f.1)
-            });
-    set_all_planes_visible(world, !any_shown);
+    let defaults = world.resource::<crate::viewport::PlanesVisible>().any();
+    let doc = world.get_resource::<ActiveDocument>();
+    // A document that can't be edited keeps its Plane features as they are.
+    if doc.is_none_or(|d| d.read_only.is_some()) {
+        world
+            .resource_mut::<crate::viewport::PlanesVisible>()
+            .toggle_all();
+        return;
+    }
+    let features = doc.and_then(|d| d.active_element()).is_some_and(|el| {
+        plane_features(el, world.resource::<crate::parts::PartCache>())
+            .iter()
+            .any(|f| f.1)
+    });
+    set_all_planes_visible(world, !(defaults || features));
 }
 
 /// Whether a sketch is shown in the view, or a Plane or a curve feature (by its own setting

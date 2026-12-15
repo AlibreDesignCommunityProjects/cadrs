@@ -1516,6 +1516,14 @@ pub(crate) fn commit_typed(world: &mut World) {
     }
 }
 
+/// What is typed and not committed yet goes (Escape).
+pub(crate) fn drop_typed(world: &mut World) {
+    if let Some(mut edit) = world.get_resource_mut::<FieldEdit>() {
+        edit.editing = None;
+        edit.pending.clear();
+    }
+}
+
 /// Leaving a table field after typing in it commits what was typed, as Enter does.
 #[allow(clippy::too_many_arguments)]
 fn commit_on_blur(

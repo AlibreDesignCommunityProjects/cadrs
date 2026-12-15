@@ -82,6 +82,8 @@ tab bar's **+** menu makes one with **Create CAD Studio**.
 - To change an instance later, right-click it ▸ **Configuration** ▸ **Configure…**. The model
   follows as you change values; ✓ keeps them and ✕ puts them back. Several selected instances of
   the same part are changed together. The same menu lists the presets.
+  With several selected it shows the first one's values, and what you set goes to all of them.
+  Enter, Tab or a click elsewhere takes what you typed; Escape drops it.
 - **⋯** beside **Preset** saves the values as a preset of your own, if the part's author allows it.
   Your presets stay in your document, even if you leave the dialog with ✕.
 - While you sketch or a feature's dialog is open, the pointer and the keys belong to the

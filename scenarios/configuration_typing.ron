@@ -2,7 +2,7 @@
 // field is left, a refused value keeps the dialog open, and ✕ puts back what the dialog changed.
 // 00 Insert: 15 and Enter, and Ctrl+Z leaves the document as it is (the value isn't a step of it).
 // 01 an instance's Configure…: 21 typed in Height, Tab, 7 in Cylinders, ✓: both are taken.
-// 02 99 typed and ✓: the dialog stays, with why under the field.
+// 02 5 typed and Escape: 21 again. 99 typed and ✓: the dialog stays, with why under the field.
 // 03 Ctrl+Z after Enter undoes the value, Ctrl+Y and Tab go on from there; ✕: as it was. Opened again: 99 refused, 22 taken, and Enter
 //    once more is the ✓. Opened again, an undo inside it goes past where it opened: it closes.
 // 04 a preset's name that is taken: the popup stays, with what was typed and why.
@@ -88,6 +88,12 @@ Scenario(
         Wait(20),
         ExpectText("instance-config-1", "21 mm"),
         ExpectText("instance-config-2", "7 mm"),
+        Click(ui("instance-config-1-field")),
+        Key("Ctrl+A"),
+        Type("5"),
+        Key("Escape"),
+        Wait(40),
+        ExpectText("instance-config-1", "21 mm"),
         Click(ui("instance-config-1-field")),
         Key("Ctrl+A"),
         Type("99"),

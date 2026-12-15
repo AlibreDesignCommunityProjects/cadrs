@@ -760,4 +760,34 @@ fn replacing_matches_the_mates_in_the_right_configuration() {
     assert_eq!(plan(d.el, PLATE_PART), (0, vec![]), "it is that part");
     assert_eq!(plan(d.el, second), (1, vec![]), "at 20 mm still");
     assert_eq!(plan(b, PLATE_PART), (0, vec![id]), "10 mm there");
+    // A part that isn't in the configuration it would come in: no plan.
+    let source = InstanceSource::Part {
+        element: b,
+        part: PartId::new(PLATE, 99),
+    };
+    assert!(plan_replacing(&d.d, d.asm, &[i], source, |e| build(&d, e)).is_none());
+}
+
+/// An instance of another document's part replaced by one of this document's: the link goes.
+#[test]
+fn replacing_a_linked_instance_drops_its_link() {
+    use cadrs_core::assembly::replace::replaced;
+    let d = Doc::new();
+    let mut i = d.instance(None);
+    i.link = Some(cadrs_core::external::SourceRef::version(
+        Some(cadrs_core::ids::DocumentId::new()),
+        ElementId::new(),
+        cadrs_core::history_log::VersionId::new(),
+    ));
+    i.source = InstanceSource::Part {
+        element: ElementId::new(),
+        part: PLATE_PART,
+    };
+    let source = InstanceSource::Part {
+        element: d.el,
+        part: PLATE_PART,
+    };
+    let new = replaced(&d.d, &i, source).unwrap();
+    assert_eq!(new.link, None);
+    assert_eq!(new.configuration.unwrap().studio, d.el);
 }

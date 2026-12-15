@@ -53,6 +53,7 @@ impl Plugin for ConfigFormPlugin {
             .init_resource::<TakenKeys>()
             .add_systems(Last, do_taken_keys)
             .add_observer(on_taken_key)
+            .add_observer(on_escape)
             .add_observer(on_select)
             .add_observer(on_check)
             .add_observer(on_button)
@@ -77,7 +78,8 @@ pub struct ConfigForm {
     pub by_values: bool,
     /// The host takes each change as a step of the document: Ctrl+Z undoes it.
     pub undoes: bool,
-    /// It is for several that differ: a value as the form shows it still changes some.
+    /// It is for several that differ: what the form shows already still changes some, so the
+    /// host hears of it too.
     pub mixed: bool,
 }
 
@@ -236,7 +238,7 @@ fn fill(world: &mut World, form: Entity) {
     let (own, units) = (f.own(doc), doc.units);
     let theme = world.resource::<Theme>().clone();
     let c = &f.configuration;
-    let common = format!("{units:?}{:?}", theme.background);
+    let common = format!("{units:?}{:?}{}", theme.background, f.mixed);
     let whole = format!("{f:?}{own:?}{common}");
     let mut parts = vec![(Part::Preset, whole.clone())];
     let resolved = c.resolve(&f.choice.values);
@@ -489,7 +491,8 @@ fn preset_row(
         {
             sel = sel.selected_key(&(k + 1).to_string());
         }
-        r.spawn((sel.build(t), Control(form, What::Preset)));
+        r.spawn((sel.build(t), Control(form, What::Preset)))
+            .insert_if(cadrs_ui::SelectRepeats, || f.mixed);
         if let Some((p, true)) = now {
             r.spawn((
                 IconButton::new(format!("{}-preset-reset", f.name), "undo")
@@ -565,7 +568,8 @@ fn input_row(
                     row.spawn((
                         sel.selected(i).build(t),
                         Control(form, What::Pick(input.id)),
-                    ));
+                    ))
+                    .insert_if(cadrs_ui::SelectRepeats, || f.mixed);
                 }
                 (InputKind::Value { limits, .. }, Resolved::Number(x)) => {
                     if limits.allowed.is_empty() {
@@ -595,7 +599,8 @@ fn input_row(
                     row.spawn((
                         sel.selected(at.unwrap_or(0)).build(t),
                         Control(form, What::Pick(input.id)),
-                    ));
+                    ))
+                    .insert_if(cadrs_ui::SelectRepeats, || f.mixed);
                 }
                 _ => {}
             }
@@ -705,7 +710,7 @@ fn foot(b: &mut ChildSpawnerCommands, t: &Theme, form: Entity, f: &ConfigForm, o
     let c = &f.configuration;
     let changed = c.complete(&f.choice.values) != c.complete(&c.starting().values);
     let save = changed && !f.preview && c.takes_own_presets() && listed(f, own).is_empty();
-    if !changed {
+    if !changed && !f.mixed {
         return;
     }
     b.spawn(Node {
@@ -762,7 +767,7 @@ fn make(world: &mut World, form: Entity, change: ConfigChange) {
                 ConfigChange::Input(id, _) => Some(*id),
                 _ => None,
             };
-            if choice != f.choice {
+            if f.mixed || choice != f.choice {
                 world.trigger(ConfigFormChange {
                     entity: form,
                     form: f.name,
@@ -774,6 +779,17 @@ fn make(world: &mut World, form: Entity, change: ConfigChange) {
             refill(world, form, input);
         }
     }
+}
+
+/// Escape in a field of a form: what was typed goes, and the field shows the value again.
+fn on_escape(ev: On<cadrs_ui::TextCancel>, q: Query<&ConfigRole>, mut commands: Commands) {
+    let Ok(&ConfigRole::Form(form, input)) = q.get(ev.entity) else {
+        return;
+    };
+    commands.queue(move |world: &mut World| {
+        config_table::drop_typed(world);
+        refill(world, form, Some(input));
+    });
 }
 
 /// Builds `input`'s row, or every one, again as chosen (what was typed or refused goes).
@@ -831,19 +847,7 @@ pub(crate) fn typed(world: &mut World, form: Entity, input: ConfigInputId, text:
         return;
     };
     let units = world.resource::<ActiveDocument>().doc.units;
-    let shown = f.configuration.complete(&f.choice.values);
-    let shown = shown.get(input).filter(|_| !f.mixed).cloned();
     match i.parse(text, &units) {
-        // What it is already: no step, and the field shows it (not what was refused before).
-        Ok(x) if shown == Some(InputValue::Number(x)) => {
-            let mut q = world.query::<(&ChildOf, &Part, &mut PartKey)>();
-            for (up, part, mut key) in q.iter_mut(world) {
-                if up.parent() == form && *part == Part::Input(input) {
-                    key.0.clear();
-                }
-            }
-            fill(world, form);
-        }
         Ok(x) => make(
             world,
             form,

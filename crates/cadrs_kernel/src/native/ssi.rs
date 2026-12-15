@@ -1703,14 +1703,16 @@ fn cylinder_bilinear(fc: &Frame, r: f64, n: &super::nurbs::NurbsSurface) -> Opti
 /// in two ellipses: a point as far from both axes has w·z₁ = ±w·z₂ (w from the axes' crossing),
 /// so it lies in one of the two planes through the crossing square to z₁ ∓ z₂, and each plane cuts
 /// the first cylinder in an ellipse about the crossing, its minor axis r square to the axis and
-/// its major axis r / |n·z₁|. The two ellipses cross where the cylinders touch. None for other
-/// pairs (the quartic is marched).
+/// its major axis r / |n·z₁|. The two ellipses cross where the cylinders touch. An ellipse far
+/// bigger than the region (axes nearly parallel, crossing far away) is that plane's cut of the
+/// first cylinder within the region. None for other pairs (the quartic is marched).
 fn equal_cylinders_crossing(
     f1: &Frame,
     r1: f64,
     f2: &Frame,
     r2: f64,
     bb: &Bbox,
+    run_tol: f64,
 ) -> Option<Vec<IntCurve>> {
     let size = bb.diagonal().max(r1 + r2);
     if (r1 - r2).abs() > tol::REL * (r1 + r2) {
@@ -1737,6 +1739,14 @@ fn equal_cylinders_crossing(
         };
         let c = nrm.dot(&z1).abs();
         if c < tol::ANGULAR {
+            continue;
+        }
+        if r / c > 4.0 * size {
+            let plane = Surface::Plane {
+                f: Frame::from_z(o, nrm),
+            };
+            let rod = Surface::Cylinder { f: *f1, r };
+            out.extend(analytic(&plane, &rod, bb, run_tol)?);
             continue;
         }
         let x = nrm.cross(&z1).normalize();
@@ -2328,7 +2338,7 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
         }
         (Surface::Cylinder { f: f1, r: r1 }, Surface::Cylinder { f: f2, r: r2 }) => {
             if f1.z.cross(&f2.z).norm() > tol::ANGULAR_FINE {
-                return equal_cylinders_crossing(f1, *r1, f2, *r2, bb).or_else(|| {
+                return equal_cylinders_crossing(f1, *r1, f2, *r2, bb, run_tol).or_else(|| {
                     if crate::native::env_flag!("CADRS_NO_CYLINDER_LOOPS") {
                         return None;
                     }

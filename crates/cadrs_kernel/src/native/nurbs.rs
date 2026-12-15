@@ -1712,83 +1712,47 @@ impl NurbsCurve {
         }
         c
     }
-}
 
-impl NurbsCurve {
-    /// The curve over [`a`, `b`], which reaches past its range at one end or both: the same
-    /// curve inside the range, and outside it the end span's own polynomial carried on, which
-    /// is what [`Self::point`] gives there. `None` for a curve whose knots are not clamped,
-    /// and where a weight carried on is no longer positive.
+    /// The curve over a range reaching to `a` and `b` where they lie past its own: beyond an
+    /// end it runs on as its end span does, which is what it evaluates to there. Clamped.
+    /// None when a pole's weight would not be positive.
     pub fn extended(&self, a: f64, b: f64) -> Option<Self> {
-        let p = self.degree;
-        let n = self.cps.len();
-        let (lo, hi) = self.range();
-        let clamped = (self.knots[0] - lo).abs() <= tol::EXACT
-            && (self.knots[n + p] - hi).abs() <= tol::EXACT;
-        if !clamped || p == 0 || a >= b {
-            return None;
-        }
-        let mut c = self.clone();
+        let mut c = self.clamped();
+        let (p, n) = (c.degree, c.cps.len() - 1);
+        let (lo, hi) = c.range();
+        // An end span's poles for knots with the end moved: its blossom at each pole's knots.
+        let moved = |c: &mut Self, from: f64, to: f64| {
+            let k = find_span(n, p, from, &c.knots);
+            let old = c.clone();
+            for x in c.knots.iter_mut().filter(|x| **x == from) {
+                *x = to;
+            }
+            for i in k - p..=k {
+                c.cps[i] = old.blossom(k, &c.knots[i + 1..=i + p]);
+            }
+        };
         if b > hi {
-            c = c.grown_at_end(b)?;
+            moved(&mut c, hi, b);
         }
         if a < lo {
-            c = c.reversed_in_place().grown_at_end(lo + hi.max(b) - a)?;
-            c = c.reversed_in_place();
-            // Back on the curve's own parameter: the reversal ran it from `lo`.
-            let shift = a - lo;
-            for k in &mut c.knots {
-                *k += shift;
-            }
+            moved(&mut c, lo, a);
         }
         c.cps.iter().all(|h| h.w > 0.0).then_some(c)
     }
 
-    /// The same points run the other way, over the same range.
-    fn reversed_in_place(mut self) -> Self {
-        let (lo, hi) = self.range();
-        self.cps.reverse();
-        self.knots = self.knots.iter().rev().map(|k| lo + hi - k).collect();
-        self
-    }
-
-    /// A clamped curve carried on to end at `b`, past its range's end.
-    fn grown_at_end(&self, b: f64) -> Option<Self> {
+    /// The blossom of span `k`'s polynomial at `t` (one argument per degree), homogeneous:
+    /// de Boor's triangle with a different parameter in each row.
+    fn blossom(&self, k: usize, t: &[f64]) -> H {
         let p = self.degree;
-        let (lo, hi) = self.range();
-        // The last span as a Bézier curve, and what is before it.
-        let k = self.knots.iter().copied().rfind(|k| *k < hi)?;
-        let (before, last) = if k > lo {
-            let (l, r) = self.split(k).ok()?;
-            (Some(l), r)
-        } else {
-            (None, self.clone())
-        };
-        if last.cps.len() != p + 1 {
-            return None;
-        }
-        // De Casteljau at `s` past 1: the left polygon is the Bézier curve over [k, b].
-        let s = (b - k) / (hi - k);
-        let mut d = last.cps.clone();
-        let mut grown = vec![d[0]];
+        let mut d: Vec<H> = self.cps[k - p..=k].to_vec();
         for r in 1..=p {
-            for j in 0..=p - r {
-                d[j] = d[j] * (1.0 - s) + d[j + 1] * s;
+            for j in (r..=p).rev() {
+                let lo = self.knots[k - p + j];
+                let a = (t[r - 1] - lo) / (self.knots[k + 1 + j - r] - lo);
+                d[j] = d[j] * a + d[j - 1] * (1.0 - a);
             }
-            grown.push(d[0]);
         }
-        let (mut knots, mut cps) = match before {
-            // The knot `k` stays, as many times as the degree.
-            Some(l) => (l.knots[..l.knots.len() - 1].to_vec(), l.cps),
-            None => (vec![k; p + 1], vec![grown[0]]),
-        };
-        knots.extend(std::iter::repeat_n(b, p + 1));
-        cps.extend_from_slice(&grown[1..]);
-        Some(Self {
-            degree: p,
-            knots,
-            cps,
-        })
+        d[p]
     }
 }
 
@@ -2988,51 +2952,6 @@ impl NurbsSurface {
 mod tests {
     use super::*;
 
-    /// #924: a curve carried on past its range is the curve [`NurbsCurve::point`] gives out
-    /// there, a rational one (a hyperbola's arc) and one of several spans alike, and ends at
-    /// the range asked for.
-    #[test]
-    fn a_curve_extended_past_its_range_is_the_same_curve() {
-        let conic = NurbsCurve::bezier(
-            &[
-                P3::new(38.7, 10.0, 60.2),
-                P3::new(39.0, 10.0, 57.0),
-                P3::new(39.3, 10.0, 53.8),
-            ],
-            &[1.0, 1.02, 1.0],
-        );
-        let pts: Vec<P3> = (0..9)
-            .map(|i| {
-                let x = i as f64;
-                P3::new(x, (0.7 * x).sin() * 2.0, 0.1 * x * x)
-            })
-            .collect();
-        let sites: Vec<f64> = (0..9).map(|i| 2.0 + i as f64 / 4.0).collect();
-        let spans = NurbsCurve::interpolate(&pts, &sites, 3, None, None);
-        for c in [conic, spans] {
-            let (lo, hi) = c.range();
-            let len = hi - lo;
-            for (a, b) in [
-                (lo, hi + 0.2 * len),
-                (lo - 0.3 * len, hi),
-                (lo - 0.1 * len, hi + 0.25 * len),
-            ] {
-                let e = c.extended(a, b).expect("it extends");
-                let (ea, eb) = e.range();
-                assert!(
-                    (ea - a).abs() < tol::ROUNDOFF_FINE && (eb - b).abs() < tol::ROUNDOFF_FINE,
-                    "{ea} {eb}"
-                );
-                assert_eq!(e.knots.len(), e.cps.len() + e.degree + 1);
-                for i in 0..=40 {
-                    let u = a + (b - a) * i as f64 / 40.0;
-                    let d = (e.point(u) - c.point(u)).norm();
-                    assert!(d < tol::ROUNDOFF, "{d} at {u} of {a}..{b}");
-                }
-            }
-        }
-    }
-
     /// A knot inserted into a curve comes out again with nothing moved, and a surface made
     /// finer by knots in both ways is thinned back to its own knots.
     #[test]
@@ -3958,5 +3877,58 @@ mod tests {
         assert!(NurbsSurface::new(1, 1, k.clone(), k.clone(), vec![]).is_err());
         assert!(NurbsSurface::new(0, 0, vec![], vec![], vec![vec![]]).is_err());
         assert!(NurbsSurface::new(1, 2, k.clone(), k, vec![cps(2), cps(2)]).is_err());
+    }
+
+    /// A curve run on past its ends ([`NurbsCurve::extended`]) is the curve it was wherever
+    /// it is evaluated, inside its old range and beyond it, and ends at the new ends: degrees
+    /// 1 to 4, rational and not, clamped and not, either end or both moved.
+    #[test]
+    fn a_curve_run_on_past_its_ends_is_the_same_curve() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for p in 1..=4usize {
+            for rational in [false, true] {
+                for clamped in [false, true] {
+                    let n = p + (rnd() * 5.0) as usize;
+                    let mut knots: Vec<f64> = (0..=n + p + 1).map(|i| i as f64).collect();
+                    if clamped {
+                        knots[..p].fill(p as f64);
+                        knots[n + 2..].fill((n + 1) as f64);
+                    }
+                    let cps: Vec<H> = (0..=n)
+                        .map(|_| {
+                            let w = if rational { 1.0 + 0.2 * rnd() } else { 1.0 };
+                            H::new(rnd() * w, rnd() * w, rnd() * w, w)
+                        })
+                        .collect();
+                    let c = NurbsCurve {
+                        degree: p,
+                        knots,
+                        cps,
+                    };
+                    let (lo, hi) = c.range();
+                    for (a, b) in [(lo, hi + 0.3), (lo - 0.2, hi), (lo - 0.2, hi + 0.3)] {
+                        let e = c.extended(a, b).expect("weights stay positive");
+                        assert_eq!(e.range(), (a, b));
+                        assert!(e.is_clamped());
+                        assert!((dehom(&e.cps[0]) - c.point(a)).norm() < tol::ROUNDOFF_FINE);
+                        assert!(
+                            (dehom(&e.cps[e.cps.len() - 1]) - c.point(b)).norm()
+                                < tol::ROUNDOFF_FINE
+                        );
+                        for i in 0..=40 {
+                            let t = a + (b - a) * i as f64 / 40.0;
+                            let d = (e.point(t) - c.point(t)).norm();
+                            assert!(d < tol::ROUNDOFF_FINE, "degree {p} at {t}: {d} apart");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

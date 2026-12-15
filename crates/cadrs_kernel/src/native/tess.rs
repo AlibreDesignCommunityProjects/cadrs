@@ -3258,7 +3258,7 @@ mod tests {
             (m.indices.len(), area)
         };
         let (whole, area) = mesh(0);
-        assert!((area - 2.0 * PI * r * r).abs() < 1e-2 * area, "area {area}");
+        assert!((area - 2.0 * PI * r * r).abs() < 0.01 * area, "area {area}");
         for give_up in [1, 2, 3] {
             let (n, a) = mesh(give_up);
             assert!(n > 0 && n < whole, "at call {give_up}: {n} of {whole}");

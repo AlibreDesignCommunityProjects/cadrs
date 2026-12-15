@@ -157,7 +157,20 @@ fn plan(
         let doc = world.get_resource::<ActiveDocument>()?;
         let model = doc.doc.element(s.element)?.assembly_model()?;
         let old = cadrs_core::assembly::source_solids(model, |e| parts.build(&doc.doc, e));
-        let new = parts.build(&doc.doc, el)?.part(part)?.solid.clone();
+        // (A configured part as the replacement brings it, not as its tab shows it.)
+        let src = doc.doc.element(el)?;
+        let start = (!src.configuration.is_empty()).then(|| src.configuration.starting().values);
+        let new = match start {
+            Some(values) if src.configuration.complete(&src.configuration.active) != values => {
+                let (features, _) =
+                    cadrs_core::derived::source_state(src, Some(&values), &doc.doc.units);
+                cadrs_core::rebuild::build(&features)
+                    .part(part)?
+                    .solid
+                    .clone()
+            }
+            _ => parts.build(&doc.doc, el)?.part(part)?.solid.clone(),
+        };
         Some(replace::plan(model, &s.instances, &old, &new))
     })
 }

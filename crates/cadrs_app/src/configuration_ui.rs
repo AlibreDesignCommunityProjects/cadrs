@@ -260,14 +260,24 @@ pub(crate) fn edit(
     if !f(&mut c, &el) {
         return;
     }
-    run(
-        world,
-        &EditConfiguration {
-            element,
-            configuration: c,
-            label: label.into(),
-        },
-    );
+    let cmd = EditConfiguration {
+        element,
+        configuration: c,
+        label: label.into(),
+    };
+    if !run(world, &cmd) {
+        refused(world);
+    }
+}
+
+/// Builds the panel again after an edit was refused: its controls say what is, not what was
+/// picked.
+pub(crate) fn refused(world: &mut World) {
+    let mut q = world.query::<&mut PanelKey>();
+    for mut k in q.iter_mut(world) {
+        k.0.clear();
+    }
+    world.resource_mut::<ActiveDocument>().set_changed();
 }
 
 // ---- The panel ---------------------------------------------------------------------------
@@ -435,10 +445,15 @@ fn rebuild(world: &mut World) {
         .collect();
     let own = cfg::assembly_targets::configurable_own(&el, &settings);
     // (What reads a Value is listed under it.)
-    let readers: Vec<usize> = c
+    let readers: Vec<Vec<String>> = c
         .inputs
         .iter()
-        .map(|i| cfg::readers_of(el.features(), &i.name).len())
+        .map(|i| {
+            cfg::readers_of(el.features(), &i.name)
+                .iter()
+                .map(|p| p.label(el.features(), &settings, &|_| String::new()))
+                .collect()
+        })
         .collect();
     let key = PanelKey(format!(
         "{readers:?}{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{choices:?}{}",

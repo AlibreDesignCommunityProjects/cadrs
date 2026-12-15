@@ -658,21 +658,14 @@ pub(super) fn follow_presets(doc: &mut Document) -> Vec<ElementId> {
                 continue;
             }
             let own = own_presets(doc, c.studio);
-            let preset = match c.preset {
-                // (Deleted, or not offered any more: the instance keeps its values. So does one
-                // whose own preset the studio's limits have since ruled out.)
-                Some(p) => match cfg
-                    .offered_presets()
-                    .iter()
-                    .chain(&own)
-                    .find(|x| x.id == p.id)
-                    .filter(|x| cfg.check_preset(x, &doc.units).is_ok())
-                {
-                    Some(x) => Some((x, p.modified)),
-                    None => continue,
-                },
-                None => None,
-            };
+            // (One deleted, not offered any more, or an own one the studio's limits have since
+            // ruled out is as none: the instance keeps the values it sets itself.)
+            let preset = c.preset.and_then(|p| {
+                let mut all = cfg.offered_presets().iter().chain(&own);
+                let x = all.find(|x| x.id == p.id)?;
+                let fits = cfg.check_preset(x, &doc.units).is_ok();
+                fits.then_some((x, p.modified))
+            });
             let mut values = c.values.clone();
             match preset {
                 Some((p, false)) => values = cfg.complete(&p.values),

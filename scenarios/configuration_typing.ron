@@ -2,8 +2,10 @@
 // field is left, a refused value keeps the dialog open, and ✕ puts back what the dialog changed.
 // 01 an instance's Configure…: 21 typed in Height, Tab, 7 in Cylinders, ✓: both are taken.
 // 02 99 typed and ✓: the dialog stays, with why under the field.
-// 03 ✕: as it was. Opened again, an undo inside it goes past where it opened: it closes.
+// 03 Ctrl+Z after Enter undoes the value; ✕: as it was. Opened again, an undo inside it goes past where it opened: it closes.
 // 04 a preset's name that is taken: the popup stays, with what was typed and why.
+// 05 in an inch document, only the description edited in Properties: the maximum, 40 mm (1.5748
+//    in), is still the preset's 40 mm, so OK is taken.
 Scenario(
     start: Some("document"),
     steps: [
@@ -92,6 +94,14 @@ Scenario(
         Key("Enter"),
         Wait(20),
         ExpectText("instance-config-1", "30 mm"),
+        Key("Ctrl+Z"),
+        Wait(20),
+        ExpectText("instance-config-1", "21 mm"),
+        Click(ui("instance-config-1-field")),
+        Key("Ctrl+A"),
+        Type("30"),
+        Key("Enter"),
+        Wait(20),
         Click(ui("configure-instance-dialog-cancel")),
         Wait(20),
         RightClick(ui("instance-row-1")),
@@ -123,5 +133,29 @@ Scenario(
         ExpectText("configuration-preset-popup-error", "Two presets are named"),
         ExpectText("configuration-preset-popup-input", "tall"),
         Screenshot("04-name-taken"),
+        Key("Escape"),
+        Wait(10),
+        Click(ui("configuration-output-Height-1-field")),
+        Key("Ctrl+A"),
+        Type("40"),
+        Key("Enter"),
+        Wait(10),
+        Click(ui("configuration-preset-update")),
+        Wait(10),
+        Custom("inches"),
+        Wait(20),
+        RightClick(ui("configuration-input-1")),
+        WaitFor("configuration-menu"),
+        Click(ui("configuration-input-properties")),
+        WaitFor("config-input-dialog"),
+        Wait(20),
+        ExpectText("config-input-max", "1.5748 in"),
+        Click(ui("config-input-description-field")),
+        Type("How tall it stands"),
+        Click(ui("config-input-ok")),
+        Wait(20),
+        ExpectValue("dialogs-open", 0.0),
+        ExpectNear("volume Part 1", 93989.381, 0.001),
+        Screenshot("05-inches-kept"),
     ],
 )

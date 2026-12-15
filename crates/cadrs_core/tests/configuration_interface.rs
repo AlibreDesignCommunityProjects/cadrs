@@ -604,3 +604,88 @@ fn an_input_an_assembly_sets_stays_open() {
     assert!(e.contains("Count is set by") && e.contains(&name), "{e}");
     d.edit(|c| access(c, "Thick", Access::Private)).unwrap();
 }
+
+/// With its preset deleted, or presets not offered any more, an instance keeps what it sets
+/// itself and still takes the author's value of a closed input; undone, the preset's again.
+#[test]
+fn a_closed_input_follows_without_its_preset() {
+    for delete in [true, false] {
+        let mut d = Doc::new();
+        let i = d.insert(None);
+        d.run(&d.change(i, vec![d.preset("Thick")]));
+        let count = |d: &Doc| {
+            let id = d.cfg().input_named("Count").unwrap().id;
+            d.of(i)
+                .configuration
+                .as_ref()
+                .unwrap()
+                .values
+                .get(id)
+                .cloned()
+        };
+        assert_eq!(count(&d), Some(InputValue::Number(8.0)));
+        d.edit(|c| access(c, "Count", Access::Private)).unwrap();
+        assert_eq!(count(&d), Some(InputValue::Number(8.0)));
+        d.edit(|c| {
+            if delete {
+                c.presets.retain(|p| p.name != "Thick");
+            } else {
+                c.offer = Offer::ValuesOnly;
+            }
+        })
+        .unwrap();
+        assert_eq!(count(&d), Some(InputValue::Number(4.0)), "{delete}");
+        assert_eq!(d.thick(i), 20.0);
+        d.h.undo(&mut d.d);
+        assert_eq!(count(&d), Some(InputValue::Number(8.0)));
+    }
+}
+
+/// Replace instances brings a configured part as Insert does, and takes a configured one away.
+#[test]
+fn replacing_starts_from_the_authors_defaults() {
+    use cadrs_core::assembly::{InstanceSource, replace::ReplaceInstances};
+    let mut d = Doc::new();
+    // A second studio like the first: another tab, its own configuration.
+    let mut other = d.d.element(d.el).unwrap().clone();
+    other.id = ElementId::new();
+    other.name = "Other".into();
+    let (a, b) = (d.el, other.id);
+    d.d.elements.push(other);
+    d.run(&cadrs_core::configuration::SetActiveConfiguration {
+        element: b,
+        values: vals(d.cfg(), &[("Thick", 37.0)], None),
+    });
+    let i = d.insert(None);
+    d.run(&d.change(i, vec![d.set("Thick", 12.0)]));
+    let to = |d: &Doc, element| ReplaceInstances {
+        element: d.asm,
+        instances: vec![i],
+        source: InstanceSource::Part {
+            element,
+            part: PLATE_PART,
+        },
+        mates: vec![],
+        dropped: vec![],
+    };
+    let cmd = to(&d, b);
+    d.run(&cmd);
+    let c = d.of(i).configuration.clone().unwrap();
+    assert_eq!(c.studio, b);
+    assert_eq!(d.thick(i), 10.0);
+    // The part it is already: nothing changes, its values stay.
+    d.run(&d.change(i, vec![d.set("Thick", 15.0)]));
+    let cmd = to(&d, b);
+    d.run(&cmd);
+    assert_eq!(d.thick(i), 15.0);
+    // By a part without a configuration: it has none.
+    d.run(&EditConfiguration {
+        element: a,
+        configuration: Configuration::default(),
+        label: "Edit".into(),
+    });
+    let cmd = to(&d, a);
+    d.run(&cmd);
+    assert_eq!(d.of(i).configuration, None);
+    assert_eq!(d.of(i).source.element(), a);
+}

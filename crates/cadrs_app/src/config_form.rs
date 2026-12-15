@@ -43,6 +43,7 @@ pub struct ConfigFormPlugin;
 impl Plugin for ConfigFormPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PostUpdate, fill_forms.before(bevy::ui::UiSystems::Prepare))
+            .add_systems(Last, leave_taken)
             .add_observer(on_select)
             .add_observer(on_check)
             .add_observer(on_button)
@@ -281,10 +282,13 @@ fn fill(world: &mut World, form: Entity) {
         if let Some(mut n) = world.get_mut::<Node>(e) {
             n.display = if empty { Display::None } else { Display::Flex };
         }
+        // Enter took the value: the field is left, once this frame's other readers of the key
+        // (a dialog's own Enter) have seen it was a field's.
         if let Some(name) = focused {
             let mut q = world.query_filtered::<(Entity, &Name), With<cadrs_ui::TextInputField>>();
             let field = q.iter(world).find(|(_, n)| **n == name).map(|(e, _)| e);
             if let Some(field) = field {
+                world.entity_mut(field).insert(Taken);
                 world
                     .resource_mut::<bevy::input_focus::InputFocus>()
                     .set(field, bevy::input_focus::FocusCause::Navigated);
@@ -303,6 +307,24 @@ fn focused_in(world: &World, part: Entity) -> Option<Name> {
         e = world.get::<ChildOf>(e)?.parent();
     }
     world.get::<Name>(focus).cloned()
+}
+
+/// A field whose value was just taken: the keys go back to the app (Ctrl+Z undoes the value).
+#[derive(Component)]
+struct Taken;
+
+fn leave_taken(
+    focus: Option<ResMut<bevy::input_focus::InputFocus>>,
+    q: Query<Entity, With<Taken>>,
+    mut commands: Commands,
+) {
+    let Some(mut focus) = focus else { return };
+    for e in &q {
+        commands.entity(e).remove::<Taken>();
+        if focus.get() == Some(e) {
+            focus.clear();
+        }
+    }
 }
 
 /// The offered and own presets, in the order they are listed.

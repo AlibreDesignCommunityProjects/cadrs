@@ -929,20 +929,33 @@ pub(crate) fn edit_config(
     label: &str,
     f: impl FnOnce(&mut Configuration, &[String]) -> bool,
 ) {
+    try_edit_config(world, element, label, f);
+}
+
+/// `false`: the edit was refused (as a toast says).
+fn try_edit_config(
+    world: &mut World,
+    element: ElementId,
+    label: &str,
+    f: impl FnOnce(&mut Configuration, &[String]) -> bool,
+) -> bool {
     let Some((mut c, taken)) = config_of(world, element) else {
-        return;
+        return true;
     };
     if !f(&mut c, &taken) {
-        return;
+        return true;
     }
-    run(
-        world,
-        &cfg::EditConfiguration {
+    let r = world
+        .resource_mut::<ActiveDocument>()
+        .execute(&cfg::EditConfiguration {
             element,
             configuration: c,
             label: label.into(),
-        },
-    );
+        });
+    if let Err(e) = &r {
+        toast(world, e.to_string());
+    }
+    r.is_ok()
 }
 
 /// Shows `value` of `input` in the Part Studio.
@@ -1391,7 +1404,7 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                 let Some(k) = cfg::ValueKind::ALL.get(index).copied() else {
                     return;
                 };
-                edit_config(world, element, "Edit configuration input", |c, _| {
+                let done = try_edit_config(world, element, "Edit configuration input", |c, _| {
                     match c.input_mut(input).map(|i| &mut i.kind) {
                         Some(InputKind::Value { kind, .. }) if *kind != k => {
                             *kind = k;
@@ -1400,6 +1413,9 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                         _ => false,
                     }
                 });
+                if !done {
+                    crate::configuration_ui::refused(world);
+                }
             }
             // A free output's type: a value that is a number and a unit kept as the number in
             // the new one ("3 mm" → "3 deg"); to a Switch, on where it isn't 0, and back, 1 or 0.
@@ -1407,7 +1423,7 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                 let Some(k) = FREE_KINDS.get(index).copied() else {
                     return;
                 };
-                edit_config(world, element, "Edit configuration output", |c, _| {
+                let done = try_edit_config(world, element, "Edit configuration output", |c, _| {
                     let Some(p) = c.input_mut(input).and_then(|i| i.params.get_mut(j)) else {
                         return false;
                     };
@@ -1435,6 +1451,9 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                     }
                     true
                 });
+                if !done {
+                    crate::configuration_ui::refused(world);
+                }
             }
             _ => {}
         }

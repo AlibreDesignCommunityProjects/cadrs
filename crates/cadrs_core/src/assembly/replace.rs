@@ -18,6 +18,7 @@ use super::connector::{
 use super::mate::{MateFeature, MateId, MateKind};
 use super::{Assembly, InstanceId, InstanceSource};
 use crate::command::{Command, CommandError, Scope};
+use crate::configuration::{InstanceConfiguration, ParamTarget};
 use crate::document::Document;
 use crate::ids::ElementId;
 use crate::solid::Solid;
@@ -274,6 +275,13 @@ impl Command for ReplaceInstances {
                 "the part is not in a Part Studio of this document".into(),
             ));
         }
+        // A configured part comes as its author has new uses start, as Insert brings it.
+        let configuration = doc
+            .element(studio)
+            .map(|e| &e.configuration)
+            .filter(|c| !c.is_empty())
+            .map(|c| InstanceConfiguration::chosen(studio, c.starting()));
+        let doc_id = doc.id;
         let asm = assembly_mut(doc, self.element)?;
         if self.instances.is_empty() {
             return Err(CommandError::Invalid("no instances".into()));
@@ -288,15 +296,38 @@ impl Command for ReplaceInstances {
                 ));
             }
         }
+        let had = asm.instances.iter().any(|i| i.configuration.is_some());
+        let mut moved = Vec::new();
         for id in &self.instances {
-            if asm.instance(*id).is_some_and(|i| i.source == self.source) {
+            let Some(old) = asm.instance(*id).cloned() else {
+                continue;
+            };
+            let from = old
+                .configuration
+                .as_ref()
+                .map_or(old.source.element(), |c| c.studio);
+            if from == studio && old.source.part() == self.source.part() {
                 continue;
             }
-            let n = asm.next_index(&self.source);
-            let i = asm.instance_mut(*id).expect("checked");
-            i.source = self.source;
-            i.index = n;
+            let mut new = old;
+            new.source = self.source;
+            // (Another part of the same studio stays in the configuration it has.)
+            if from != studio {
+                new.configuration = configuration.clone();
+                new.configuration_exprs.clear();
+                moved.push(*id);
+            }
+            if let (InstanceSource::Part { element, .. }, Some(c)) =
+                (&mut new.source, &new.configuration)
+            {
+                *element = c.copy_id();
+            }
+            new.index = asm.next_index_of(doc_id, &new);
+            if let Some(i) = asm.instance_mut(*id) {
+                *i = new;
+            }
         }
+        crate::configuration::show_bom_column(asm, had);
         for m in &self.mates {
             if let Some(slot) = asm.mates.iter_mut().find(|f| f.id == m.id) {
                 *slot = m.clone();
@@ -305,6 +336,15 @@ impl Command for ReplaceInstances {
         asm.retain_mates(|f| !self.dropped.contains(&f.id));
         asm.drop_orphan_relations();
         super::folders::tidy(asm);
+        // The columns that set the old part's inputs go with it.
+        if let Some(el) = doc.element_mut(self.element) {
+            for input in &mut el.configuration.inputs {
+                input.params.retain(|p| {
+                    !matches!(&p.target, ParamTarget::InstanceInput { instance, .. }
+                        if moved.contains(instance))
+                });
+            }
+        }
         Ok(())
     }
 }

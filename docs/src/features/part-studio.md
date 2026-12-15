@@ -73,7 +73,8 @@ press **+** beside **Presets** in the panel.
 An assembly instance on a preset follows it when you update the preset. An instance whose values
 were changed afterwards ("V8 5.0 (modified)") keeps its values, as do instances of a preset you
 delete. Read only and private inputs are yours in either case: they always take the preset's value,
-or the default. Drawing views, derived parts, renders and CAM setups take a preset's values when you pick
+or the default. (A preset that someone saved themselves keeps the values these inputs had when it
+was saved.) Drawing views, derived parts, renders and CAM setups take a preset's values when you pick
 it, and don't follow it later.
 
 #### Use an input

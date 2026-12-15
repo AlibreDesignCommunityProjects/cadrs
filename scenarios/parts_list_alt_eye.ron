@@ -4,6 +4,9 @@
 // 03 Alt+click on it again: all three are shown.
 // 04 Alt+click on Part 1's eye, then on Part 3's: Part 3 alone is shown.
 // 05 One undo: Part 1 alone.
+// 06 Numpad . with nothing selected: Part 1 fills the view, the hidden parts not counted.
+// 07 Alt+click on Part 1's eye, Numpad . again: all three parts (and the planes) in view.
+// 08 Alt+click on Part 3's eye, right-click the view, Zoom to fit: Part 3 fills the view.
 Scenario(
     start: Some("document"),
     steps: [
@@ -42,5 +45,24 @@ Scenario(
         Key("Ctrl+Z"),
         Wait(5),
         Screenshot("05-undo-only-part-1"),
+        Key("Space"),
+        Key("NumpadDecimal"),
+        Wait(40),
+        Screenshot("06-part-1-fills-the-view"),
+        KeyDown("Alt"),
+        Click(ui("part-row-part-1-visibility")),
+        KeyUp("Alt"),
+        Hover(world(80, -60)),
+        Key("NumpadDecimal"),
+        Wait(40),
+        Screenshot("07-all-fitted"),
+        KeyDown("Alt"),
+        Click(ui("part-row-part-3-visibility")),
+        KeyUp("Alt"),
+        RightClick(ui_at("viewport-area", 0.75, 0.15)),
+        WaitFor("viewport-zoom-to-fit"),
+        Click(ui("viewport-zoom-to-fit")),
+        Wait(40),
+        Screenshot("08-zoom-to-fit-part-3"),
     ],
 )

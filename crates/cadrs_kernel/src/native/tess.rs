@@ -1989,6 +1989,19 @@ fn load_cdt(
     Some((cdt, at))
 }
 
+/// `f`, a call into the triangulation, or None where it panicked. Its walk to a point can go
+/// round for ever among long thin triangles, which it gives up on with a panic ("Failed to
+/// locate position", spade 2.15.1): an imported lead screw's thread, faces 0.06 mm wide and
+/// 4 m along the helix, did, and the panic took the whole rebuild with it (#859).
+fn spade_or_none<T>(f: impl FnOnce() -> T) -> Option<T> {
+    #[cfg(test)]
+    let f = || {
+        tests::giving_up();
+        f()
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
 /// The constrained Delaunay triangulation of a face, refined to the controls when `refine`.
 fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
     let Setup {
@@ -2073,16 +2086,19 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
         let n0 = cdt.num_vertices();
         let k0 = cdt.num_constraints();
         let size = p.chord.max(1e-3 * extent);
-        cdt.refine(
-            RefinementParameters::new()
-                .exclude_outer_faces(true)
-                .keep_constraint_edges()
-                .with_angle_limit(AngleLimit::from_deg(angle))
-                .with_min_required_area(0.5 * size * size)
-                .with_max_additional_vertices(max_verts.saturating_sub(n0)),
-        );
-        if cdt.num_constraints() != k0 {
-            // A boundary segment was split after all: start again without it.
+        let refined = spade_or_none(|| {
+            cdt.refine(
+                RefinementParameters::new()
+                    .exclude_outer_faces(true)
+                    .keep_constraint_edges()
+                    .with_angle_limit(AngleLimit::from_deg(angle))
+                    .with_min_required_area(0.5 * size * size)
+                    .with_max_additional_vertices(max_verts.saturating_sub(n0)),
+            );
+        });
+        if refined.is_none() || cdt.num_constraints() != k0 {
+            // A boundary segment was split after all (or the refinement gave up part way):
+            // start again without it.
             match load_cdt(verts, &s.cons, |_| {}) {
                 Some((c, _)) => cdt = c,
                 None => return FaceMesh::default(),
@@ -2110,8 +2126,11 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
     // triangles keep their index from round to round, so most are told good by one look-up in
     // this array instead of the set (a triangle at that index now with other corners isn't).
     let mut ok_at: Vec<[usize; 3]> = Vec::new();
+    // The triangulation found no place for a point ([`spade_or_none`]), as it then goes on
+    // doing: the face is left as fine as it is.
+    let mut stuck = false;
     for _ in 0..if refine { 64 } else { 0 } {
-        if cdt.num_vertices() >= max_verts {
+        if cdt.num_vertices() >= max_verts || stuck {
             break;
         }
         let inside = sides(&cdt);
@@ -2205,7 +2224,11 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
                         ) > snap
                 })
             };
-            let free = match cdt.locate(v.at) {
+            let Some(place) = spade_or_none(|| cdt.locate(v.at)) else {
+                stuck = true;
+                break;
+            };
+            let free = match place {
                 PositionInTriangulation::OnFace(f) => clear(f),
                 PositionInTriangulation::OnEdge(e) => {
                     let e = cdt.directed_edge(e);
@@ -2216,8 +2239,14 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
                 }
                 _ => false,
             };
-            if free {
-                let _ = cdt.insert(v);
+            if free && spade_or_none(|| cdt.insert(v)).is_none() {
+                // Given up while changing the triangulation: only the boundary's is sure.
+                match load_cdt(verts, &s.cons, |_| {}) {
+                    Some((c, _)) => cdt = c,
+                    None => return FaceMesh::default(),
+                }
+                stuck = true;
+                break;
             }
         }
     }
@@ -3191,6 +3220,50 @@ mod tests {
                 check_triangles(tris).is_watertight(),
                 "far {far}: mesh not watertight"
             );
+        }
+    }
+
+    thread_local! {
+        /// Which of this thread's coming calls into the triangulation panics (1 the next),
+        /// 0 for none.
+        static GIVE_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Panics where a test asked the triangulation to give up ([`GIVE_UP`]).
+    pub(super) fn giving_up() {
+        let n = GIVE_UP.get();
+        GIVE_UP.set(n.saturating_sub(1));
+        assert!(n != 1, "the triangulation gives up (a test's)");
+    }
+
+    /// The triangulation giving up at any of a face's calls into it, as spade does on a lead
+    /// screw's thread (#859), leaves the face a mesh: all of it, of fewer triangles.
+    #[test]
+    fn a_face_is_meshed_where_the_triangulation_gives_up() {
+        use std::f64::consts::PI;
+        let r = 10.0;
+        let b = hemisphere(r, false);
+        let p = TessParams::lenient(0.01, 0.1);
+        let es = edge_samples_with(&b, &p);
+        let mesh = |give_up: usize| {
+            GIVE_UP.set(give_up);
+            let m = mesh_face_with(&b, &b.faces[0], &es, &p);
+            GIVE_UP.set(0);
+            let area: f64 = m
+                .indices
+                .iter()
+                .map(|t| t.map(|i| m.positions[i as usize]))
+                .map(|[a, b, c]| (b - a).cross(&(c - a)).norm() / 2.0)
+                .sum();
+            (m.indices.len(), area)
+        };
+        let (whole, area) = mesh(0);
+        assert!((area - 2.0 * PI * r * r).abs() < 0.01 * area, "area {area}");
+        for give_up in [1, 2, 3] {
+            let (n, a) = mesh(give_up);
+            assert!(n > 0 && n < whole, "at call {give_up}: {n} of {whole}");
+            // (Coarser: the triangles are inside the sphere.)
+            assert!(a > 0.5 * area && a < area, "at call {give_up}: area {a}");
         }
     }
 

@@ -478,7 +478,7 @@ fn act(world: &mut World, target: MenuTarget, item: &str) {
         ("viewport-hide-plane", MenuTarget::Plane(k)) => {
             world.resource_mut::<PlanesVisible>().set(k, false);
         }
-        ("viewport-toggle-planes", _) => world.resource_mut::<PlanesVisible>().toggle_all(),
+        ("viewport-toggle-planes", _) => crate::feature_menu::toggle_all_planes(world),
         ("viewport-show-all-planes", _) => crate::feature_menu::set_all_planes_visible(world, true),
         ("viewport-hide-all-planes", _) => {
             crate::feature_menu::set_all_planes_visible(world, false)

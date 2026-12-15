@@ -325,6 +325,22 @@ pub fn set_all_planes_visible(world: &mut World, visible: bool) {
         .set_if_neq(shown);
 }
 
+/// P: hides every plane of the Part Studio when any is shown, else shows them all, Plane
+/// features included (#926).
+pub fn toggle_all_planes(world: &mut World) {
+    // The default planes as the view shows them: a document that can't be edited keeps them there.
+    let any_shown = world.resource::<crate::viewport::PlanesVisible>().any()
+        || world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .is_some_and(|el| {
+                plane_features(el, world.resource::<crate::parts::PartCache>())
+                    .iter()
+                    .any(|f| f.1)
+            });
+    set_all_planes_visible(world, !any_shown);
+}
+
 /// Whether a sketch is shown in the view, or a Plane or a curve feature (by its own setting
 /// alone, #66, #634).
 pub fn sketch_shown(world: &World, id: FeatureId) -> bool {

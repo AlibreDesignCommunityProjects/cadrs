@@ -2037,7 +2037,7 @@ pub fn pick_in(view: &ViewState, offset: Vec2, planes: bool) -> Option<Pick> {
 /// Keyboard view commands (`reference/onshape/shortcuts.md`, 3D view): the numpad's standard
 /// views, N normal to (the sketch plane, a selected plane or a selected sketch's plane), F zoom
 /// to fit (to the selected part of a sketch, if part of one is selected), Z / Shift+Z zoom out /
-/// in, Ctrl+Shift+arrows pan, P shows or hides the default
+/// in, Ctrl+Shift+arrows pan, P shows or hides the
 /// planes, Space clears the selection. (The arrows held turn the view: `arrow_keys_held`.) And
 /// Blender's numpad ([`numpad_key`]).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -2053,7 +2053,7 @@ fn view_shortcuts(
     rect: Res<ViewportRect>,
     session: Option<Res<crate::sketch::SketchSession>>,
     doc: Option<Res<ActiveDocument>>,
-    mut planes: ResMut<PlanesVisible>,
+    planes: Res<PlanesVisible>,
     inset: Res<DialogInset>,
     mut commands: Commands,
     (cache, asm_parts, eda_shown, eda2d, in_sketch, over_nodes, sketch_3d): (
@@ -2256,7 +2256,7 @@ fn view_shortcuts(
                 view.animate_to(to);
             }
             KeyCode::KeyP if !shift && *kind == ActiveKind::PartStudio => {
-                planes.toggle_all();
+                commands.queue(crate::feature_menu::toggle_all_planes);
             }
             KeyCode::Space if !shift => selection.0.clear(),
             _ => {}
@@ -4305,6 +4305,63 @@ mod tests {
             .add_systems(Update, sync_planes_with_document);
         again.update();
         assert_eq!(shown(&again), [true, false, true]);
+    }
+
+    /// #926: P hides the Plane features with the default planes, and shows them all again; a
+    /// plane hidden on its own is shown with the rest.
+    #[test]
+    fn p_hides_and_shows_plane_features_too() {
+        use cadrs_core::plane::{PlaneEntity, PlaneFeature, PlaneType};
+        let mut doc = cadrs_core::Document::empty("Planes");
+        doc.elements.push(cadrs_core::Element::part_studio("A"));
+        let a = doc.elements[0].id;
+        let plane = cadrs_core::FeatureId::new();
+        let mut active = ActiveDocument::new(doc);
+        active.active = Some(a);
+        active
+            .execute(&cadrs_core::commands::AddFeature {
+                element: a,
+                feature: plane,
+                base_name: "Plane".into(),
+                kind: cadrs_core::FeatureKind::Plane(PlaneFeature {
+                    kind: PlaneType::Offset,
+                    entities: vec![PlaneEntity::Plane(cadrs_sketch::PlaneRef::Top)],
+                    offset: 10.0,
+                    offset_expr: "10 mm".into(),
+                    ..PlaneFeature::default()
+                }),
+            })
+            .unwrap();
+        let mut app = App::new();
+        app.insert_resource(active)
+            .init_resource::<PlanesVisible>()
+            .init_resource::<crate::parts::PartCache>()
+            .add_systems(Update, sync_planes_with_document);
+        app.update();
+        let state = |app: &App| {
+            let d = app.world().resource::<ActiveDocument>();
+            let el = d.doc.element(a).unwrap();
+            (
+                app.world().resource::<PlanesVisible>().0,
+                el.hidden_planes(),
+                el.sketch_visibility(plane) != Some(false),
+            )
+        };
+        let p = |app: &mut App| {
+            crate::feature_menu::toggle_all_planes(app.world_mut());
+            app.update();
+        };
+        p(&mut app);
+        assert_eq!(state(&app), ([false; 3], [true; 3], false));
+        p(&mut app);
+        assert_eq!(state(&app), ([true; 3], [false; 3], true));
+        // Only the Plane feature shown: P hides it, and the next P shows every plane.
+        app.world_mut().resource_mut::<PlanesVisible>().0 = [false; 3];
+        app.update();
+        p(&mut app);
+        assert_eq!(state(&app), ([false; 3], [true; 3], false));
+        p(&mut app);
+        assert_eq!(state(&app), ([true; 3], [false; 3], true));
     }
 
     /// P3E.3a (TD6.5): the render mode and the projection are per tab: they stay with a tab's

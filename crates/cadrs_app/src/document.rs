@@ -149,6 +149,7 @@ impl Plugin for DocumentPlugin {
             .add_systems(Update, sync_root_row.run_if(in_state(AppState::Document)))
             .add_observer(on_origin_eye)
             .add_observer(on_plane_eye)
+            .add_observer(on_sketch_eye)
             .add_observer(restore_name_button::<InlineEditCommit>)
             .add_observer(restore_name_button::<cadrs_ui::InlineEditCancel>)
             .add_systems(OnExit(AppState::Document), clear_toasts)
@@ -5438,13 +5439,32 @@ fn rebuild_feature_rows(
             }
             let placed_row = key.5.iter().find(|x| x.0 == *id);
             // The chevron opens what is under it (a subassembly's instances, its parts, its
-            // connectors). A feature's row has no eye: its menu's Hide / Show and H do that.
+            // connectors). Of the features' rows only a sketch's has an eye (below): the others'
+            // menu's Hide / Show and H do that.
             if let Some((_, _, _, _, _, Some((open, _)), _)) = placed_row {
                 item = item.disclosure(Some(*open));
             }
             let constraint_row = key.6.iter().find(|x| x.0 == *id);
             if let Some(open) = constraint_row.and_then(|x| x.3.open) {
                 item = item.disclosure(Some(open));
+            }
+            if kind.is_sketch() {
+                let tip = tr_with(
+                    if *shown {
+                        "shell-doc-hide-named"
+                    } else {
+                        "shell-doc-show-named"
+                    },
+                    &[("name", name.as_str())],
+                );
+                item = item
+                    .toggle(
+                        format!("{row_name}-visibility"),
+                        "visible",
+                        "hidden",
+                        *shown,
+                    )
+                    .toggle_tooltip(tip);
             }
             let in_folder = folder.is_some();
             row_slots.0.insert(*id, slots.next_index());
@@ -6931,6 +6951,17 @@ fn on_plane_eye(
     if let Ok(PickRow(Pick::Plane(k))) = q.get(ev.entity) {
         let shown = planes.shows(*k);
         planes.set(*k, !shown);
+    }
+}
+
+/// The eye on a sketch's row shows or hides the sketch, as an undoable step.
+fn on_sketch_eye(ev: On<cadrs_ui::TreeRowToggled>, q: Query<&FeatureRow>, mut commands: Commands) {
+    if let Ok(row) = q.get(ev.entity) {
+        let id = row.0;
+        commands.queue(move |world: &mut World| {
+            let shown = crate::feature_menu::sketch_shown(world, id);
+            crate::feature_menu::set_sketch_visible(world, id, !shown);
+        });
     }
 }
 

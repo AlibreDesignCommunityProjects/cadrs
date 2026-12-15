@@ -3468,8 +3468,9 @@ impl Writer {
 
     /// Writes an edge's curve: a B-spline only the part the edge runs along, so that the file
     /// holds no more of it than the solid has, and the curve's ends are the edge's vertices
-    /// (which a lighter curve through its points would otherwise only pass near).
-    fn edge_curve(&mut self, c: &Curve, t: [f64; 2]) -> u64 {
+    /// (which a lighter curve through its points would otherwise only pass near). `ends` are
+    /// the edge's vertices, at `t[0]` and `t[1]`.
+    fn edge_curve(&mut self, c: &Curve, t: [f64; 2], ends: [P3; 2]) -> u64 {
         if let Curve::Nurbs(n) = c {
             let (a, z) = n.range();
             let (lo, hi) = (t[0].min(t[1]), t[0].max(t[1]));
@@ -3488,6 +3489,24 @@ impl Writer {
             let (lo, hi) = (at_knot(lo), at_knot(hi));
             if lo >= a && hi <= z && hi - lo > hair && (lo - a > hair || z - hi > hair) {
                 return self.bspline_curve(&n.restricted(lo, hi));
+            }
+            // An end past the curve's (a blend moves a vertex along its edge's curve, issue
+            // #924): the whole curve would stop short of the vertex, so it is run on to there.
+            if (lo < a || hi > z)
+                && hi - lo > hair
+                && let Some(e) = n.extended(lo, hi)
+            {
+                let e = e.restricted(lo, hi);
+                let (v0, v1) = if t[0] <= t[1] {
+                    (ends[0], ends[1])
+                } else {
+                    (ends[1], ends[0])
+                };
+                if (e.point(lo) - v0).norm() <= tol::POINT
+                    && (e.point(hi) - v1).norm() <= tol::POINT
+                {
+                    return self.bspline_curve(&e);
+                }
             }
         }
         self.curve(c, t[0])
@@ -3710,7 +3729,7 @@ impl Writer {
             if e.degenerate || in_wire.contains(&i) {
                 continue;
             }
-            let c = self.edge_curve(&e.curve, e.t);
+            let c = self.edge_curve(&e.curve, e.t, [b.verts[e.v[0]].p, b.verts[e.v[1]].p]);
             eid[i] = self.add(format_args!(
                 "EDGE_CURVE('',#{},#{},#{c},.T.)",
                 vid[e.v[0]], vid[e.v[1]]

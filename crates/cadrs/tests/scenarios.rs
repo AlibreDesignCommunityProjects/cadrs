@@ -1664,6 +1664,13 @@ fn scenario_all_planes_and_sketches_visibility() {
     run_scenario("all_planes_and_sketches_visibility");
 }
 
+// #926: P hides and shows the Plane features with the default planes.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_planes_key_plane_features() {
+    run_scenario("planes_key_plane_features");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_insp_profile_inspector() {

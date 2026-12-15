@@ -2053,7 +2053,7 @@ fn view_shortcuts(
     rect: Res<ViewportRect>,
     session: Option<Res<crate::sketch::SketchSession>>,
     doc: Option<Res<ActiveDocument>>,
-    mut planes: ResMut<PlanesVisible>,
+    planes: Res<PlanesVisible>,
     inset: Res<DialogInset>,
     mut commands: Commands,
     (cache, asm_parts, eda_shown, eda2d, in_sketch, over_nodes, sketch_3d): (
@@ -2256,7 +2256,7 @@ fn view_shortcuts(
                 view.animate_to(to);
             }
             KeyCode::KeyP if !shift && *kind == ActiveKind::PartStudio => {
-                planes.toggle_all();
+                commands.queue(crate::feature_menu::toggle_all_planes);
             }
             KeyCode::Space if !shift => selection.0.clear(),
             _ => {}

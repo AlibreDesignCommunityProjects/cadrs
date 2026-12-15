@@ -1842,6 +1842,8 @@ view-drag-parts = { $count } parts
 # Tooltips of a part's eye in the Parts list; { $name } is the part's name.
 view-part-show-named = Show { $name }
 view-part-hide-named = Hide { $name }
+# The second line of those tooltips: what Alt+click on the eye does (it toggles between the two).
+view-part-eye-alt = Alt+click: show only this part, or all
 # Stands in for a part's name in the menu's "Copy { $name }" when the part has none.
 view-part-fallback-name = part
 # A part's context menu.

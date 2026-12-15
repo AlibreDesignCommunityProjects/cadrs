@@ -40,6 +40,12 @@
 //!   after its parameter, the parameter reading `#name`.
 
 pub mod assembly_targets;
+pub mod interface;
+
+pub use interface::{
+    Access, Choice, ChosenPreset, ConfigChange, ConfigureInstances, EditOwnPreset, ExposeParameter,
+    Offer, OwnPreset, OwnPresetEdit, Preset, ShowPreset, exposed_name, own_presets,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,7 +56,7 @@ use serde::{Deserialize, Serialize};
 use crate::assembly::InstanceId;
 use crate::command::{Command, CommandError, Scope};
 use crate::document::{Document, Element, ElementKind, Feature, FeatureKind, PartProps};
-use crate::ids::{ConfigInputId, ConfigRowId, ElementId, FeatureId, PartId};
+use crate::ids::{ConfigInputId, ConfigRowId, ElementId, FeatureId, PartId, PresetId};
 use crate::properties::{PropertyKey, PropertySettings};
 
 // ---------------------------------------------------------------------------------------------
@@ -68,6 +74,21 @@ pub struct Configuration {
     /// Properties, a BOM row's cells): its copies take them ([`generate`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub part_properties: Vec<ConfiguredPartProps>,
+    /// Named combinations of the inputs' values ([`interface`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presets: Vec<Preset>,
+    /// The preset a new use of the studio starts from (`None`: the inputs' defaults).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_preset: Option<PresetId>,
+    /// What those who use the studio choose from.
+    #[serde(default, skip_serializing_if = "Offer::is_default")]
+    pub offer: Offer,
+    /// Those who use it save no presets of their own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_own_presets: bool,
+    /// The preset the studio's own tab was last set to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_preset: Option<PresetId>,
 }
 
 /// A part's own name and properties in one configuration (Part number, Description, …; its
@@ -204,24 +225,23 @@ impl Configuration {
 
     /// How the values read, for lists and labels: "M5, Chamfered, No thread, length 20".
     pub fn describe(&self, values: &ConfigValues) -> String {
-        let mut parts = Vec::new();
-        for (input, r) in self.inputs.iter().zip(self.resolve(values)) {
-            parts.push(match (r, &input.kind) {
-                (Resolved::Row(i), InputKind::List { rows, .. }) => rows[i].name.clone(),
-                (Resolved::Checked(true), _) => input.name.clone(),
-                (Resolved::Checked(false), _) => format!("No {}", input.name),
-                (Resolved::Number(x), InputKind::Value { kind, .. }) => {
-                    format!("{} {}", input.name, kind.plain(x))
-                }
-                _ => continue,
-            });
-        }
+        let parts: Vec<String> = self
+            .inputs
+            .iter()
+            .zip(self.resolve(values))
+            .filter_map(|(input, r)| interface::describe_one(input, r))
+            .collect();
         parts.join(", ")
     }
 
     /// Why the configuration can't be used as it is (the first problem found): a bad or
     /// repeated name, a List without rows, a column whose values don't match its input's rows.
     pub fn problem(&self) -> Option<String> {
+        self.problem_in(&Units::default())
+    }
+
+    /// [`Configuration::problem`] with values named in `units`.
+    pub fn problem_in(&self, units: &Units) -> Option<String> {
         for (k, input) in self.inputs.iter().enumerate() {
             if input.name.is_empty() {
                 return Some("An input needs a name".into());
@@ -257,17 +277,16 @@ impl Configuration {
                 }
                 InputKind::Checkbox { .. } => {}
                 InputKind::Value {
-                    kind,
-                    default,
-                    limits,
+                    default, limits, ..
                 } => {
                     if !input.params.is_empty() {
                         return Some(format!("{}: a value has no table", input.name));
                     }
-                    if let Some(p) = limits.problem(*kind) {
+                    let show = |x: f64| input.show(x, Some(units));
+                    if let Some(p) = limits.problem(&show) {
                         return Some(format!("{}: {p}", input.name));
                     }
-                    if let Err(e) = limits.check(*default, *kind) {
+                    if let Err(e) = limits.check(*default, &show) {
                         return Some(format!("{}: the default {e}", input.name));
                     }
                 }
@@ -318,7 +337,7 @@ impl Configuration {
         {
             return Some("A parameter is configured twice".into());
         }
-        None
+        self.presets_problem(units)
     }
 
     /// The parameter `target` and the input that configures it.
@@ -426,6 +445,15 @@ pub struct ConfigInput {
     /// A Checkbox whose own `#name` was removed: it sets its columns only, as Onshape's do.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_variable: bool,
+    /// What it is for, shown to those who set it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// A Number's unit, for show ("cc").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// Who sees and sets it.
+    #[serde(default, skip_serializing_if = "Access::is_public")]
+    pub access: Access,
 }
 
 impl ConfigInput {
@@ -446,6 +474,9 @@ impl ConfigInput {
             },
             params: Vec::new(),
             no_variable: false,
+            description: String::new(),
+            unit: String::new(),
+            access: Access::Public,
         }
     }
 
@@ -457,6 +488,9 @@ impl ConfigInput {
             kind: InputKind::Checkbox { default },
             params: Vec::new(),
             no_variable: false,
+            description: String::new(),
+            unit: String::new(),
+            access: Access::Public,
         }
     }
 
@@ -472,6 +506,9 @@ impl ConfigInput {
             },
             params: Vec::new(),
             no_variable: false,
+            description: String::new(),
+            unit: String::new(),
+            access: Access::Public,
         }
     }
 
@@ -526,10 +563,15 @@ impl ConfigInput {
     /// Whether `value` is one it can take (why not: a deleted row, the wrong kind of value, a
     /// Value outside its limits).
     pub fn check_value(&self, value: &InputValue) -> Result<(), String> {
+        self.check_value_in(value, None)
+    }
+
+    /// [`ConfigInput::check_value`] with the limits named in `units` (else mm and degrees).
+    pub fn check_value_in(&self, value: &InputValue, units: Option<&Units>) -> Result<(), String> {
         self.check_kind(value)?;
         match (&self.kind, value) {
-            (InputKind::Value { kind, limits, .. }, InputValue::Number(x)) => limits
-                .check(*x, *kind)
+            (InputKind::Value { limits, .. }, InputValue::Number(x)) => limits
+                .check(*x, &|v| self.show(v, units))
                 .map_err(|e| format!("{}: {e}", self.name)),
             _ => Ok(()),
         }
@@ -617,16 +659,21 @@ pub struct ValueLimits {
     /// Empty: any value in the range.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed: Vec<f64>,
+    /// Whole numbers only (a Number's: a count of cylinders).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 impl ValueLimits {
     pub fn is_none(&self) -> bool {
-        self.min.is_none() && self.max.is_none() && self.allowed.is_empty()
+        self.min.is_none() && self.max.is_none() && self.allowed.is_empty() && !self.whole
     }
 
-    /// Why `x` breaks them ("450 mm is above the maximum, 400 mm"), for a Value of `kind`.
-    pub fn check(&self, x: f64, kind: ValueKind) -> Result<(), String> {
-        let show = |v: f64| kind.plain(v);
+    /// Why `x` breaks them ("450 mm is above the maximum, 400 mm"), values named by `show`.
+    pub fn check(&self, x: f64, show: &dyn Fn(f64) -> String) -> Result<(), String> {
+        if self.whole && !same_number(x.round(), x) {
+            return Err(format!("{} is not a whole number", show(x)));
+        }
         if let Some(min) = self.min
             && x < min - same_tolerance(min)
         {
@@ -649,7 +696,7 @@ impl ValueLimits {
     }
 
     /// Why they can't be used (a minimum above the maximum, an allowed value outside them).
-    pub fn problem(&self, kind: ValueKind) -> Option<String> {
+    pub fn problem(&self, show: &dyn Fn(f64) -> String) -> Option<String> {
         let all = self.min.iter().chain(&self.max).chain(&self.allowed);
         if all.clone().any(|x| !x.is_finite()) {
             return Some("a limit is not a number".into());
@@ -659,18 +706,50 @@ impl ValueLimits {
         {
             return Some(format!(
                 "the minimum, {}, is above the maximum, {}",
-                kind.plain(min),
-                kind.plain(max)
+                show(min),
+                show(max)
             ));
         }
         let range = ValueLimits {
             allowed: Vec::new(),
             ..self.clone()
         };
+        if let Some(e) = self
+            .allowed
+            .iter()
+            .find_map(|a| range.check(*a, show).err())
+        {
+            return Some(format!("an allowed value: {e}"));
+        }
         self.allowed
             .iter()
-            .find_map(|a| range.check(*a, kind).err())
-            .map(|e| format!("an allowed value: {e}"))
+            .enumerate()
+            .find(|(k, a)| self.allowed[..*k].iter().any(|b| same_number(**a, *b)))
+            .map(|(_, a)| format!("{} is allowed twice", show(*a)))
+    }
+
+    /// `x`, or the nearest value they allow.
+    pub fn nearest(&self, x: f64) -> f64 {
+        let x = self.min.map_or(x, |lo| x.max(lo));
+        let x = self.max.map_or(x, |hi| x.min(hi));
+        if let Some(a) = self
+            .allowed
+            .iter()
+            .copied()
+            .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
+        {
+            return a;
+        }
+        if !self.whole || same_number(x.round(), x) {
+            return x;
+        }
+        // (Rounded to a whole number still inside the range, when it has one.)
+        let inside =
+            |n: f64| self.min.is_none_or(|lo| n >= lo) && self.max.is_none_or(|hi| n <= hi);
+        [x.round(), x.floor(), x.ceil()]
+            .into_iter()
+            .find(|n| inside(*n))
+            .unwrap_or(x)
     }
 }
 
@@ -1630,8 +1709,9 @@ pub fn follow_value_edits(
         {
             continue;
         }
-        let value = InputValue::Number(x);
-        i.check_value(&value).map_err(CommandError::Invalid)?;
+        let value = i
+            .admit(&InputValue::Number(x), &doc.units)
+            .map_err(CommandError::Invalid)?;
         let name = i.name.clone();
         let k = match shown.iter().position(|(e, _)| e == element) {
             Some(k) => k,
@@ -1722,8 +1802,9 @@ impl Command for ConnectValue {
         let x = units
             .eval(&e, q)
             .map_err(|_| CommandError::Invalid(format!("{e} is not a plain value")))?;
-        let value = InputValue::Number(x);
-        i.check_value(&value).map_err(CommandError::Invalid)?;
+        let value = i
+            .admit(&InputValue::Number(x), &units)
+            .map_err(CommandError::Invalid)?;
         let mut values = el.configuration.active.clone();
         values.set(self.input, value);
         if let Some(el) = doc.element_mut(self.element)
@@ -2119,6 +2200,10 @@ fn fnv(tag: &[u8], data: &[u8]) -> u128 {
 pub struct InstanceConfiguration {
     pub studio: ElementId,
     pub values: ConfigValues,
+    /// The preset they are from (an assembly's instance: it follows the preset while they are
+    /// its values).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<ChosenPreset>,
 }
 
 impl InstanceConfiguration {
@@ -2160,7 +2245,19 @@ pub fn copy_id(studio: ElementId, values: &ConfigValues) -> ElementId {
 /// where its nodes are (neither changes a copy, so neither regenerates them).
 fn model_text(source: &Element) -> String {
     let mut el = source.clone();
-    el.configuration.active = ConfigValues::default();
+    let c = &mut el.configuration;
+    c.active = ConfigValues::default();
+    // (What it offers changes no copy either.)
+    c.presets = Vec::new();
+    c.default_preset = None;
+    c.offer = Offer::default();
+    c.no_own_presets = false;
+    c.active_preset = None;
+    for i in &mut c.inputs {
+        i.description = String::new();
+        i.unit = String::new();
+        i.access = Access::default();
+    }
     if let ElementKind::PartStudio { node_layout, .. } = &mut el.kind {
         *node_layout = None;
     }
@@ -2377,7 +2474,7 @@ pub fn describe_element(doc: &Document, element: ElementId) -> String {
     doc.elements
         .iter()
         .find(|e| e.id == studio)
-        .map(|e| e.configuration.describe(&values))
+        .map(|e| interface::describe_outside(&e.configuration, &values))
         .unwrap_or_default()
 }
 
@@ -2396,6 +2493,7 @@ pub fn refresh_copies(doc: &mut Document) {
         return;
     }
     let units = doc.units;
+    let followed = interface::follow_presets(doc);
     let mut wanted: Vec<(ElementId, ConfigValues)> = Vec::new();
     for el in &mut doc.elements {
         // A drawing's or a Render Studio's configured references (the ones still named).
@@ -2489,6 +2587,9 @@ pub fn refresh_copies(doc: &mut Document) {
     for id in solve.into_iter().rev() {
         solve_copy(doc, id);
     }
+    for id in followed {
+        crate::assembly::resolve_after_update(doc, id);
+    }
 }
 
 /// The elements `el` references that can be configured copies: a drawing's views and sheets,
@@ -2521,7 +2622,7 @@ pub fn references(el: &Element) -> Vec<ElementId> {
 /// The configuration `element` names when it is a configured copy (of an assembly instance, a
 /// drawing view, a Render Studio's model): its studio and values.
 pub fn configuration_of(doc: &Document, element: ElementId) -> Option<InstanceConfiguration> {
-    copy_of(doc, element).map(|(studio, values)| InstanceConfiguration { studio, values })
+    copy_of(doc, element).map(|(studio, values)| InstanceConfiguration::new(studio, values))
 }
 
 /// The configuration a reference to `studio` takes: `values` completed, when the studio is a
@@ -2535,10 +2636,10 @@ pub fn for_studio(
     if el.configuration.is_empty() || !el.is_studio() {
         return None;
     }
-    Some(InstanceConfiguration {
+    Some(InstanceConfiguration::new(
         studio,
-        values: el.configuration.complete(values),
-    })
+        el.configuration.complete(values),
+    ))
 }
 
 /// Makes `c`'s configured copy now (if missing), so a command can look at it before
@@ -2785,6 +2886,7 @@ impl Command for EditConfiguration {
         let taken = taken_names(el);
         let old = el.configuration.clone();
         let mut configuration = self.configuration.clone();
+        configuration.tidy_presets();
         // Columns without a name: named after their parameter.
         for k in 0..configuration.inputs.len() {
             for j in 0..configuration.inputs[k].params.len() {
@@ -2796,7 +2898,7 @@ impl Command for EditConfiguration {
                 }
             }
         }
-        if let Some(p) = configuration.problem() {
+        if let Some(p) = configuration.problem_in(&doc.units) {
             return Err(CommandError::Invalid(p));
         }
         if let Some(p) = limits_broken(doc, self.element, &configuration) {
@@ -3056,14 +3158,20 @@ fn limits_broken(doc: &Document, studio: ElementId, c: &Configuration) -> Option
         .flat_map(|(e, a)| a.instances.iter().map(move |i| (e, i)))
         .filter_map(|(e, i)| {
             let ic = i.configuration.as_ref()?;
-            (ic.studio == studio).then_some((Some(e.name.as_str()), &ic.values))
+            // (One that follows a preset takes its new values.)
+            let values = ic
+                .preset
+                .filter(|p| !p.modified)
+                .and_then(|p| c.preset(p.id))
+                .map_or(&ic.values, |p| &p.values);
+            (ic.studio == studio).then_some((Some(e.name.as_str()), values))
         });
     for (place, values) in std::iter::once((None, &c.active)).chain(instances) {
         for input in &c.inputs {
             let Some(v) = values.get(input.id) else {
                 continue;
             };
-            if let Err(e) = input.check_value(v) {
+            if let Err(e) = input.check_value_in(v, Some(&doc.units)) {
                 return Some(match place {
                     None => format!("{e} in the configuration shown"),
                     Some(a) => format!("{e} in an instance in {a}"),
@@ -3092,16 +3200,14 @@ impl Command for SetActiveConfiguration {
         let el = doc
             .element(self.element)
             .ok_or(CommandError::ElementNotFound(self.element))?;
+        let mut values = el.configuration.active.clone();
         for (id, v) in &self.values.0 {
             let input = el
                 .configuration
                 .input(*id)
                 .ok_or_else(|| CommandError::Invalid("no such configuration input".into()))?;
-            input.check_value(v).map_err(CommandError::Invalid)?;
-        }
-        let mut values = el.configuration.active.clone();
-        for (id, v) in &self.values.0 {
-            values.set(*id, v.clone());
+            let v = input.admit(v, &doc.units).map_err(CommandError::Invalid)?;
+            values.set(*id, v);
         }
         activate(doc, self.element, &values)
     }
@@ -3338,17 +3444,15 @@ impl Command for SetInstanceConfiguration {
             }
             let c = match &self.values {
                 Some(v) => {
-                    for (input, x) in &v.0 {
-                        el.configuration
-                            .input(*input)
-                            .ok_or_else(|| {
-                                CommandError::Invalid("no such configuration input".into())
-                            })?
-                            .check_value(x)
-                            .map_err(CommandError::Invalid)?;
-                    }
-                    let values = el.configuration.complete(v);
-                    Some(InstanceConfiguration { studio, values })
+                    let now = doc
+                        .element(self.assembly)
+                        .and_then(|e| e.assembly_model()?.instance(id)?.configuration.as_ref())
+                        .map_or(&el.configuration.active, |c| &c.values);
+                    let values = el
+                        .configuration
+                        .check_choice(&own_presets(doc, studio), &[now], v, &doc.units)
+                        .map_err(CommandError::Invalid)?;
+                    Some(InstanceConfiguration::new(studio, values))
                 }
                 None => None,
             };

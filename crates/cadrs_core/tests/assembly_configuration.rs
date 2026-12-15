@@ -259,6 +259,7 @@ fn a_configured_assembly_placed_in_another_builds_its_own_copies() {
     let heavy = InstanceConfiguration {
         studio: d.asm,
         values,
+        preset: None,
     };
     let sub = InstanceId::new();
     let mut i = Instance::new(
@@ -329,6 +330,7 @@ fn placed_twice(d: &mut Doc, variant: ConfigInputId) -> (ElementId, ElementId, E
         let c = InstanceConfiguration {
             studio: d.asm,
             values,
+            preset: None,
         };
         let mut i = Instance::new(
             InstanceId::new(),
@@ -496,7 +498,7 @@ fn an_instances_value_input_keeps_its_parts_limits() {
         *limits = ValueLimits {
             min: Some(5.0),
             max: Some(30.0),
-            allowed: Vec::new(),
+            ..Default::default()
         };
     }
     let thick_id = thick.id;

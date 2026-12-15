@@ -269,6 +269,7 @@ fn assembly_instances_build_their_own_configurations() {
         InstanceConfiguration {
             studio: d.el,
             values,
+            preset: None,
         }
     };
     let (thin, thick) = (
@@ -352,7 +353,7 @@ fn assembly_instances_build_their_own_configurations() {
 }
 
 #[test]
-fn instances_of_a_configured_studio_take_its_configuration_and_one_numbering() {
+fn instances_of_a_configured_studio_take_its_defaults_and_one_numbering() {
     let mut doc = Document::new("Configured plate");
     let el = doc.elements[0].id;
     let mut h = History::default();
@@ -369,7 +370,8 @@ fn instances_of_a_configured_studio_take_its_configuration_and_one_numbering() {
     // Thin <1> and Thick <2>: one sequence for the studio's part.
     let ii = instances(&d);
     assert_eq!(ii.iter().map(|i| i.index).collect::<Vec<_>>(), vec![1, 2]);
-    // An instance inserted without a configuration takes the studio's active one (Thin).
+    // An instance inserted without a configuration takes the author's defaults (Thin), not
+    // what the studio happens to show.
     d.pick("Size", d.row("Size", "Thick"));
     let id = InstanceId::new();
     d.run(&InsertInstance {
@@ -388,10 +390,8 @@ fn instances_of_a_configured_studio_take_its_configuration_and_one_numbering() {
     let c = i.configuration.expect("configured");
     assert_eq!(
         c.values.get(d.input("Size").id),
-        Some(&d.row("Size", "Thick"))
+        Some(&d.row("Size", "Thin"))
     );
-    // It keeps it when the studio shows another.
-    d.pick("Size", d.row("Size", "Thin"));
     let src = instances(&d)
         .into_iter()
         .find(|i| i.id == id)
@@ -399,7 +399,7 @@ fn instances_of_a_configured_studio_take_its_configuration_and_one_numbering() {
         .source;
     rel(
         Doc::volume_of(d.d.element(src.element()).unwrap()),
-        AREA * 20.0 - HOLE_VOLUME,
+        AREA * 10.0 - HOLE_VOLUME,
     );
 }
 
@@ -531,6 +531,7 @@ fn the_bom_lists_each_configuration_with_its_own_properties() {
     i.configuration = Some(InstanceConfiguration {
         studio: d.el,
         values,
+        preset: None,
     });
     d.run(&InsertInstance {
         element: asm,
@@ -634,6 +635,7 @@ impl Doc {
         InstanceConfiguration {
             studio: self.el,
             values: self.cfg().complete(&values),
+            preset: None,
         }
     }
 }
@@ -954,6 +956,7 @@ fn a_configuration_sets_part_properties() {
     let thick = InstanceConfiguration {
         studio: d.el,
         values,
+        preset: None,
     };
     let mut i = Instance::new(
         InstanceId::new(),
@@ -1142,6 +1145,7 @@ fn a_property_combines_other_properties_and_configuration_inputs() {
     let thin = InstanceConfiguration {
         studio: d.el,
         values,
+        preset: None,
     };
     let asm = ElementId::new();
     d.run(&AddElement {
@@ -1237,7 +1241,7 @@ fn a_value_outside_its_limits_is_refused() {
         ValueLimits {
             min: Some(5.0),
             max: Some(30.0),
-            allowed: Vec::new(),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -1264,7 +1268,7 @@ fn a_value_outside_its_limits_is_refused() {
             ValueLimits {
                 min: Some(30.0),
                 max: Some(20.0),
-                allowed: Vec::new()
+                ..Default::default()
             }
         )
         .is_err()
@@ -1317,6 +1321,7 @@ fn a_value_outside_its_limits_is_refused() {
         i.configuration = Some(InstanceConfiguration {
             studio: d.el,
             values,
+            preset: None,
         });
         InsertInstance {
             element: asm,
@@ -1350,7 +1355,7 @@ fn a_field_reading_a_value_input_is_held_to_its_limits() {
             *limits = ValueLimits {
                 min: Some(5.0),
                 max: Some(30.0),
-                allowed: Vec::new(),
+                ..Default::default()
             };
         }
         c.inputs.push(i);

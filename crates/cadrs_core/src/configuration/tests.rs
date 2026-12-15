@@ -407,6 +407,7 @@ fn copies_follow_the_model_not_the_view() {
     let c = InstanceConfiguration {
         studio: t.ps,
         values: t.config().complete(&values),
+        preset: None,
     };
     let mut i = Instance::new(
         InstanceId::new(),

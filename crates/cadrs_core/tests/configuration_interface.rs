@@ -1,0 +1,517 @@
+//! What a configured studio offers those who use it ([`cadrs_core::configuration::interface`]),
+//! on the plate of [`cadrs_core::samples::with_hole`] with its thickness a Value input.
+#![cfg(feature = "brep")]
+
+use cadrs_core::assembly::commands::InsertInstance;
+use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose};
+use cadrs_core::commands::{AddElement, NewElementKind};
+use cadrs_core::configuration::{
+    Access, ConfigChange, ConfigInput, ConfigValues, Configuration, ConfigureInstances,
+    EditConfiguration, EditOwnPreset, ExposeParameter, InputKind, InputValue,
+    InstanceConfiguration, Offer, OwnPresetEdit, ParamTarget, Preset, SetInstanceConfiguration,
+    ShowPreset, ValueKind, ValueLimits, own_presets,
+};
+use cadrs_core::document::Document;
+use cadrs_core::samples::gear_cover::DocHistory;
+use cadrs_core::samples::with_hole::{self as wh, PLATE, PLATE_PART};
+use cadrs_core::{Command, ConfigInputId, ElementId, History, rebuild};
+use cadrs_sketch::units::{LengthUnit, Units};
+
+struct Doc {
+    d: Document,
+    h: History,
+    el: ElementId,
+    asm: ElementId,
+}
+
+impl Doc {
+    /// "Thick" (1 to 40 mm, 10) reading Extrude 1's depth, "Count" (a whole number, 1 to 12)
+    /// and "Grade"; presets "Thin" (5 mm, 4) and "Thick" (20 mm, 8, High).
+    fn new() -> Self {
+        let mut d = Document::new("Engine");
+        let el = d.elements[0].id;
+        let mut h = History::default();
+        wh::build_in(&mut DocHistory(&mut d, &mut h), el).unwrap();
+        let mut s = Self {
+            d,
+            h,
+            el,
+            asm: ElementId::new(),
+        };
+        s.run(&ExposeParameter {
+            element: el,
+            input: ConfigInputId::new(),
+            target: ParamTarget::Field {
+                feature: PLATE,
+                label: "Depth".into(),
+                occurrence: 0,
+            },
+            name: "Thick".into(),
+        });
+        s.edit(|c| {
+            limits(c, "Thick", Some(1.0), Some(40.0), false);
+            c.inputs
+                .push(ConfigInput::value("Count", ValueKind::Number, 4.0));
+            limits(c, "Count", Some(1.0), Some(12.0), true);
+            c.inputs.push(ConfigInput::list("Grade", &["Low", "High"]));
+            let (thin, thick) = (
+                vals(c, &[("Thick", 5.0), ("Count", 4.0)], None),
+                vals(c, &[("Thick", 20.0), ("Count", 8.0)], Some("High")),
+            );
+            c.presets = vec![Preset::new("Thin", thin), Preset::new("Thick", thick)];
+        })
+        .unwrap();
+        let asm = s.asm;
+        s.run(&AddElement {
+            id: asm,
+            kind: NewElementKind::Assembly,
+            name: None,
+            after: None,
+        });
+        s
+    }
+
+    #[track_caller]
+    fn run(&mut self, cmd: &dyn Command) {
+        self.h.execute(&mut self.d, cmd).unwrap();
+    }
+
+    fn refused(&mut self, cmd: &dyn Command) -> String {
+        let before = self.d.clone();
+        let e = self.h.execute(&mut self.d, cmd).unwrap_err().to_string();
+        assert_eq!(before, self.d, "a refused command changed the document");
+        e
+    }
+
+    fn cfg(&self) -> &Configuration {
+        &self.d.element(self.el).unwrap().configuration
+    }
+
+    fn edit(&mut self, f: impl FnOnce(&mut Configuration)) -> Result<(), String> {
+        let mut c = self.cfg().clone();
+        f(&mut c);
+        self.h
+            .execute(
+                &mut self.d,
+                &EditConfiguration {
+                    element: self.el,
+                    configuration: c,
+                    label: "Edit".into(),
+                },
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    fn insert(&mut self, c: Option<InstanceConfiguration>) -> InstanceId {
+        let i = self.instance(c);
+        let id = i.id;
+        let element = self.asm;
+        self.run(&InsertInstance {
+            element,
+            instance: i,
+        });
+        id
+    }
+
+    fn instance(&self, c: Option<InstanceConfiguration>) -> Instance {
+        let source = InstanceSource::Part {
+            element: self.el,
+            part: PLATE_PART,
+        };
+        let mut i = Instance::new(InstanceId::new(), source, Pose::default());
+        i.configuration = c;
+        i
+    }
+
+    fn change(&self, id: InstanceId, changes: Vec<ConfigChange>) -> ConfigureInstances {
+        ConfigureInstances {
+            assembly: self.asm,
+            instances: vec![id],
+            changes,
+        }
+    }
+
+    fn set(&self, name: &str, x: f64) -> ConfigChange {
+        ConfigChange::Input(
+            self.cfg().input_named(name).unwrap().id,
+            InputValue::Number(x),
+        )
+    }
+
+    fn preset(&self, name: &str) -> ConfigChange {
+        ConfigChange::Preset(
+            self.cfg()
+                .presets
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap()
+                .id,
+        )
+    }
+
+    fn of(&self, id: InstanceId) -> &Instance {
+        let a = self.d.element(self.asm).unwrap().assembly_model().unwrap();
+        a.instance(id).unwrap()
+    }
+
+    /// The plate's thickness as the instance is built.
+    #[track_caller]
+    fn thick(&self, id: InstanceId) -> f64 {
+        let copy = self.d.element(self.of(id).source.element()).unwrap();
+        let b = rebuild::build(&copy.active_features());
+        assert!(b.errors.is_empty(), "{:?}", b.errors);
+        assert!(b.part(PLATE_PART).is_some());
+        copy.feature(PLATE).unwrap().extrude().unwrap().depth
+    }
+
+    /// The preset it shows, and whether it is modified.
+    fn shown(&self, id: InstanceId) -> Option<(String, bool)> {
+        let own = own_presets(&self.d, self.el);
+        let choice = self.of(id).configuration.as_ref().unwrap().choice();
+        self.cfg()
+            .preset_of(&own, &choice)
+            .map(|(p, m)| (p.name.clone(), m))
+    }
+}
+
+fn limits(c: &mut Configuration, name: &str, lo: Option<f64>, hi: Option<f64>, is_whole: bool) {
+    let id = c.input_named(name).unwrap().id;
+    if let InputKind::Value { limits, .. } = &mut c.input_mut(id).unwrap().kind {
+        *limits = ValueLimits {
+            min: lo,
+            max: hi,
+            whole: is_whole,
+            ..Default::default()
+        };
+    }
+}
+
+fn vals(c: &Configuration, numbers: &[(&str, f64)], grade: Option<&str>) -> ConfigValues {
+    let mut v = ConfigValues::default();
+    for (n, x) in numbers {
+        v.set(c.input_named(n).unwrap().id, InputValue::Number(*x));
+    }
+    if let Some(g) = grade {
+        let i = c.input_named("Grade").unwrap();
+        let InputKind::List { rows, .. } = &i.kind else {
+            unreachable!()
+        };
+        let row = rows.iter().find(|r| r.name == g).unwrap().id;
+        v.set(i.id, InputValue::Row(row));
+    }
+    v
+}
+
+fn access(c: &mut Configuration, name: &str, a: Access) {
+    let id = c.input_named(name).unwrap().id;
+    c.input_mut(id).unwrap().access = a;
+}
+
+#[test]
+fn a_preset_is_picked_then_modified_then_reset() {
+    let mut d = Doc::new();
+    // Without a default preset an instance starts from the inputs' defaults, whatever the
+    // studio shows.
+    let thick = d.preset("Thick");
+    let ConfigChange::Preset(thick_id) = thick else {
+        unreachable!()
+    };
+    let element = d.el;
+    d.run(&ShowPreset {
+        element,
+        preset: thick_id,
+    });
+    assert_eq!(d.cfg().shown_preset().unwrap().0.name, "Thick");
+    let i = d.insert(None);
+    assert_eq!(d.thick(i), 10.0);
+    assert_eq!(d.shown(i), None);
+
+    d.run(&d.change(i, vec![thick.clone()]));
+    assert_eq!(d.thick(i), 20.0);
+    assert_eq!(d.shown(i), Some(("Thick".into(), false)));
+
+    d.run(&d.change(i, vec![d.set("Thick", 30.0)]));
+    assert_eq!(d.thick(i), 30.0);
+    assert_eq!(d.shown(i), Some(("Thick".into(), true)));
+    // Put back by hand: the preset as it is again.
+    d.run(&d.change(i, vec![d.set("Thick", 20.0)]));
+    assert_eq!(d.shown(i), Some(("Thick".into(), false)));
+
+    // With a default preset, a new instance and Reset start from it.
+    d.edit(|c| c.default_preset = Some(thick_id)).unwrap();
+    let j = d.insert(None);
+    assert_eq!(d.thick(j), 20.0);
+    d.run(&d.change(j, vec![d.set("Thick", 7.0)]));
+    d.run(&d.change(j, vec![ConfigChange::Reset]));
+    assert_eq!(d.shown(j), Some(("Thick".into(), false)));
+}
+
+#[test]
+fn unmodified_instances_follow_their_preset() {
+    let mut d = Doc::new();
+    let (a, b) = (d.insert(None), d.insert(None));
+    d.run(&d.change(a, vec![d.preset("Thick")]));
+    d.run(&d.change(b, vec![d.preset("Thick"), d.set("Count", 6.0)]));
+    let v = vals(d.cfg(), &[("Thick", 25.0), ("Count", 8.0)], Some("High"));
+    d.edit(|c| c.presets[1].values = v).unwrap();
+    assert_eq!((d.thick(a), d.thick(b)), (25.0, 20.0));
+    d.h.undo(&mut d.d).unwrap();
+    assert_eq!((d.thick(a), d.thick(b)), (20.0, 20.0));
+    d.h.redo(&mut d.d).unwrap();
+    assert_eq!(d.thick(a), 25.0);
+
+    // Deleted: its values stay. Undone: it follows again.
+    d.edit(|c| drop(c.presets.remove(1))).unwrap();
+    assert_eq!(d.thick(a), 25.0);
+    assert_eq!(d.shown(a), None);
+    d.h.undo(&mut d.d).unwrap();
+    assert_eq!(d.shown(a), Some(("Thick".into(), false)));
+
+    // Saved and read back.
+    let text = ron::to_string(&d.d).unwrap();
+    assert_eq!(ron::from_str::<Document>(&text).unwrap(), d.d);
+}
+
+#[test]
+fn access_holds_those_who_use_it_not_the_author() {
+    let mut d = Doc::new();
+    let i = d.insert(None);
+    d.run(&d.change(i, vec![d.set("Count", 6.0)]));
+    d.edit(|c| {
+        access(c, "Count", Access::Private);
+        access(c, "Grade", Access::ReadOnly);
+        access(c, "Thick", Access::Document);
+    })
+    .unwrap();
+    // What it had stays, and changing another input keeps it.
+    let count = d.cfg().input_named("Count").unwrap().id;
+    let has = |d: &Doc| {
+        let c = d.of(i).configuration.as_ref().unwrap();
+        c.values.get(count).cloned()
+    };
+    d.run(&d.change(i, vec![d.set("Thick", 12.0)]));
+    assert_eq!(has(&d), Some(InputValue::Number(6.0)));
+    let set = d.change(i, vec![d.set("Count", 5.0)]);
+    let e = d.refused(&set);
+    assert!(e.contains("can't be set from outside"), "{e}");
+    // A preset sets it.
+    d.run(&d.change(i, vec![d.preset("Thick")]));
+    assert_eq!(has(&d), Some(InputValue::Number(8.0)));
+
+    // Not by another way either.
+    let v = vals(d.cfg(), &[("Count", 11.0)], None);
+    let (assembly, studio) = (d.asm, d.el);
+    d.refused(&SetInstanceConfiguration {
+        assembly,
+        instances: vec![i],
+        values: Some(v.clone()),
+    });
+    let bad = d.instance(Some(InstanceConfiguration::new(studio, v.clone())));
+    d.refused(&InsertInstance {
+        element: assembly,
+        instance: bad,
+    });
+    // A copy of an instance keeps what it has.
+    let same = d.of(i).configuration.clone();
+    d.insert(same);
+
+    // The BOM's line leaves the private one out.
+    let copy = d.of(i).source.element();
+    let line = cadrs_core::configuration::describe_element(&d.d, copy);
+    assert_eq!(line, "Thick 20 mm, High");
+    // The author sets anything.
+    d.run(&cadrs_core::configuration::SetActiveConfiguration {
+        element: studio,
+        values: v,
+    });
+}
+
+#[test]
+fn presets_only_takes_presets_alone() {
+    let mut d = Doc::new();
+    let e = d.edit(|c| {
+        c.presets.clear();
+        c.offer = Offer::PresetsOnly;
+    });
+    assert!(e.unwrap_err().contains("needs a preset"));
+
+    let i = d.insert(None);
+    d.edit(|c| {
+        c.offer = Offer::PresetsOnly;
+        c.default_preset = Some(c.presets[0].id);
+    })
+    .unwrap();
+    // (Placed before: kept.)
+    assert_eq!(d.thick(i), 10.0);
+    let set = d.change(i, vec![d.set("Thick", 12.0)]);
+    let e = d.refused(&set);
+    assert!(e.contains("only its presets"), "{e}");
+    d.run(&d.change(i, vec![d.preset("Thick")]));
+    assert_eq!(d.thick(i), 20.0);
+    let j = d.insert(None);
+    assert_eq!(d.thick(j), 5.0);
+    let studio = d.el;
+    let save = EditOwnPreset {
+        studio,
+        edit: OwnPresetEdit::Save(Preset::new("Mine", ConfigValues::default())),
+    };
+    d.refused(&save);
+
+    // Values only: its presets aren't offered.
+    let thick = d.preset("Thick");
+    d.edit(|c| c.offer = Offer::ValuesOnly).unwrap();
+    let pick = d.change(j, vec![thick]);
+    d.refused(&pick);
+    d.run(&d.change(j, vec![d.set("Thick", 12.0)]));
+}
+
+#[test]
+fn own_presets_stay_out_of_the_studio() {
+    let mut d = Doc::new();
+    let studio = d.el;
+    let before = d.d.element(studio).unwrap().clone();
+    let mut mine = Preset::new(" Mine ", vals(d.cfg(), &[("Thick", 15.0)], None));
+    let id = mine.id;
+    let save = |p: &Preset| EditOwnPreset {
+        studio,
+        edit: OwnPresetEdit::Save(p.clone()),
+    };
+    d.run(&save(&mine));
+    assert_eq!(*d.d.element(studio).unwrap(), before);
+    let i = d.insert(None);
+    d.run(&d.change(i, vec![ConfigChange::Preset(id)]));
+    assert_eq!(d.thick(i), 15.0);
+    assert_eq!(d.shown(i), Some(("Mine".into(), false)));
+    // Edited, it is followed as the author's are.
+    mine.values = vals(d.cfg(), &[("Thick", 16.0)], None);
+    d.run(&save(&mine));
+    assert_eq!(d.thick(i), 16.0);
+    // A name taken, in any case; a value outside the limits.
+    d.refused(&save(&Preset::new("thin", ConfigValues::default())));
+    let wide = vals(d.cfg(), &[("Thick", 99.0)], None);
+    d.refused(&save(&Preset::new("Wide", wide)));
+
+    // The author's limits don't answer to it, and it is then no longer picked.
+    d.run(&d.change(i, vec![d.set("Thick", 3.0)]));
+    d.edit(|c| {
+        limits(c, "Thick", None, Some(20.0), false);
+        let id = c.input_named("Thick").unwrap().id;
+        if let InputKind::Value { limits, .. } = &mut c.input_mut(id).unwrap().kind {
+            limits.allowed = vec![3.0, 5.0, 10.0, 20.0];
+        }
+    })
+    .unwrap();
+    let pick = d.change(i, vec![ConfigChange::Preset(id)]);
+    let e = d.refused(&pick);
+    assert!(e.contains("Mine") && e.contains("allowed"), "{e}");
+
+    d.run(&EditOwnPreset {
+        studio,
+        edit: OwnPresetEdit::Delete(id),
+    });
+    assert!(d.d.own_presets.is_empty());
+    d.edit(|c| c.no_own_presets = true).unwrap();
+    d.refused(&save(&Preset::new("More", ConfigValues::default())));
+}
+
+#[test]
+fn a_preset_is_held_to_the_limits() {
+    let mut d = Doc::new();
+    // Limits a preset breaks are refused, naming it.
+    let e = d
+        .edit(|c| limits(c, "Thick", None, Some(15.0), false))
+        .unwrap_err();
+    assert!(e.contains("preset Thick") && e.contains("20 mm"), "{e}");
+    // So is a deleted row it picks.
+    let e = d
+        .edit(|c| {
+            let id = c.input_named("Grade").unwrap().id;
+            if let InputKind::List { rows, .. } = &mut c.input_mut(id).unwrap().kind {
+                rows.pop();
+            }
+        })
+        .unwrap_err();
+    assert!(e.contains("preset Thick"), "{e}");
+    let e = d.edit(|c| c.presets[1].name = "THIN".into()).unwrap_err();
+    assert!(e.contains("two presets"), "{e}");
+    // The limits and the preset moved together, with an instance on it.
+    let i = d.insert(None);
+    d.run(&d.change(i, vec![d.preset("Thick")]));
+    let count = d.cfg().input_named("Thick").unwrap().id;
+    d.edit(|c| {
+        limits(c, "Thick", None, Some(15.0), false);
+        c.presets[1].values.set(count, InputValue::Number(15.0));
+    })
+    .unwrap();
+    assert_eq!(d.thick(i), 15.0);
+
+    // An input added later takes its default; one removed leaves the presets.
+    d.edit(|c| c.inputs.push(ConfigInput::checkbox("Turbo", true)))
+        .unwrap();
+    d.run(&d.change(i, vec![d.preset("Thick")]));
+    d.edit(|c| c.inputs.retain(|i| i.name != "Count")).unwrap();
+    assert_eq!(d.cfg().presets[0].values.0.len(), 1);
+}
+
+#[test]
+fn whole_numbers_units_and_rounded_limits() {
+    let mut d = Doc::new();
+    let i = d.insert(None);
+    let set = d.change(i, vec![d.set("Count", 4.5)]);
+    let e = d.refused(&set);
+    assert!(e.contains("not a whole number"), "{e}");
+
+    let mut size = ConfigInput::value("Displacement", ValueKind::Number, 500.0);
+    size.unit = "cc".into();
+    let mm = Units::default();
+    assert_eq!(size.show(500.0, Some(&mm)), "500 cc");
+    for t in ["550 cc", "550cc", " 550 "] {
+        assert_eq!(size.parse(t, &mm), Ok(550.0));
+    }
+    assert!(size.parse("550 mm", &mm).is_err());
+
+    // A 150 mm limit typed back as an inch document shows it is that limit, not refused.
+    let inch = Units {
+        length: LengthUnit::Inch,
+        ..Default::default()
+    };
+    let mut len = ConfigInput::value("Length", ValueKind::Length, 200.0);
+    if let InputKind::Value { limits, .. } = &mut len.kind {
+        limits.min = Some(150.0);
+    }
+    let shown = len.show(150.0, Some(&inch));
+    let typed = len.parse(&shown, &inch).unwrap();
+    assert_eq!(
+        len.admit(&InputValue::Number(typed), &inch),
+        Ok(InputValue::Number(150.0))
+    );
+    let e = len.admit(&InputValue::Number(25.4), &inch).unwrap_err();
+    assert!(e.contains("1 in is below the minimum, 5.90551 in"), "{e}");
+
+    let near = |l: ValueLimits, x| l.nearest(x);
+    let whole = ValueLimits {
+        min: Some(1.5),
+        max: Some(6.5),
+        whole: true,
+        allowed: vec![],
+    };
+    assert_eq!(near(whole.clone(), 0.0), 2.0);
+    assert_eq!(near(whole, 9.0), 6.0);
+    let two = ValueLimits {
+        allowed: vec![10.0, 10.0],
+        ..Default::default()
+    };
+    assert!(two.problem(&|x| x.to_string()).unwrap().contains("twice"));
+}
+
+/// A document without any of it is saved as it was before presets.
+#[test]
+fn nothing_new_is_saved_unless_used() {
+    let mut c = Configuration::default();
+    c.inputs
+        .push(ConfigInput::value("Length", ValueKind::Length, 5.0));
+    let text = ron::to_string(&c).unwrap();
+    for word in ["preset", "offer", "access", "unit", "description", "limits"] {
+        assert!(!text.contains(word), "{word} in {text}");
+    }
+}

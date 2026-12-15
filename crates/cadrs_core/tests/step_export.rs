@@ -202,3 +202,92 @@ fn worker_thread_exports() {
         .unwrap();
     assert_eq!(files.len(), 2);
 }
+
+/// A STEP file's records by number: `#12=TEXT;` is (12, "TEXT").
+fn records(step: &str) -> std::collections::HashMap<u64, &str> {
+    step.lines()
+        .filter_map(|l| {
+            let (id, rest) = l.trim().strip_prefix('#')?.split_once('=')?;
+            Some((id.trim().parse().ok()?, rest.trim().trim_end_matches(';')))
+        })
+        .collect()
+}
+
+/// The records a piece of a record refers to, in order.
+fn refs(s: &str) -> Vec<u64> {
+    s.split('#')
+        .skip(1)
+        .filter_map(|t| {
+            let digits: String = t.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
+
+/// Issue #924 (the reporter's document): a fillet of a pocket's floor carries the pocket's
+/// side edges on along their hyperbolas, past the ends of the curves they were cut with. The
+/// file's curve for each such edge reaches both its vertices; it stopped 1.158 mm short.
+#[test]
+fn an_edge_a_fillet_ran_past_its_curve_is_written_whole() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/issue924_step_edge_curve.ron"
+    );
+    let doc = cadrs_core::Store::load_path(std::path::Path::new(path))
+        .unwrap()
+        .document;
+    let studio = doc
+        .elements
+        .iter()
+        .find(|e| !e.features().is_empty())
+        .unwrap();
+    let features = studio.active_features();
+    let build = Rebuilder::new().rebuild(&features);
+    assert!(build.errors.is_empty(), "{:?}", build.errors);
+    let parts: Vec<PartId> = build.parts.iter().map(|p| p.id).collect();
+    assert_eq!(parts.len(), 1);
+    let files = Rebuilder::new()
+        .export_step(&features, &request(&parts, false, true))
+        .unwrap();
+    let text = std::str::from_utf8(&files[0].bytes).unwrap();
+    let recs = records(text);
+    let point = |id: u64| -> [f64; 3] {
+        let r = recs[&id];
+        assert!(r.starts_with("CARTESIAN_POINT"), "{r}");
+        let nums: Vec<f64> = r
+            .rsplit_once('(')
+            .unwrap()
+            .1
+            .trim_end_matches(')')
+            .split(',')
+            .map(|n| n.trim().parse().unwrap())
+            .collect();
+        [nums[0], nums[1], nums[2]]
+    };
+    let gap = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt();
+    let mut splines = 0;
+    for r in recs.values().filter(|r| r.starts_with("EDGE_CURVE")) {
+        let [v0, v1, curve] = refs(r)[..] else {
+            panic!("{r}")
+        };
+        let c = recs[&curve];
+        let Some(at) = c.find("B_SPLINE_CURVE") else {
+            continue;
+        };
+        // The poles: the first list of records after the curve's name.
+        let list = &c[at..];
+        let list = &list[list.find("(#").unwrap()..];
+        let poles = refs(&list[..list.find(')').unwrap()]);
+        let ends = [point(poles[0]), point(*poles.last().unwrap())];
+        if gap(ends[0], ends[1]) < 1e-6 {
+            continue;
+        }
+        splines += 1;
+        for v in [v0, v1] {
+            let p = point(refs(recs[&v])[0]);
+            let d = gap(p, ends[0]).min(gap(p, ends[1]));
+            assert!(d < 1e-6, "the vertex {p:?} is {d} mm from its edge's curve");
+        }
+    }
+    assert!(splines >= 4, "{splines} B-spline edges");
+}

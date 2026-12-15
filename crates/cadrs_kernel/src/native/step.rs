@@ -3474,6 +3474,16 @@ impl Writer {
             let (a, z) = n.range();
             let (lo, hi) = (t[0].min(t[1]), t[0].max(t[1]));
             let hair = tol::REL * (z - a);
+            // An edge a fillet ran on past its curve's end (#924) is written with the curve
+            // carried on that far: left short, a reader closes the gap with a vertex
+            // tolerance as large, and meshes every face there that coarsely. (A closed
+            // curve's edge runs past its end by going round again.)
+            let closed = (n.point(a) - n.point(z)).norm() <= tol::POINT;
+            let grown = (!closed && (lo < a - hair || hi > z + hair))
+                .then(|| n.extended(lo.min(a), hi.max(z)))
+                .flatten();
+            let n = grown.as_ref().map_or(&**n, |g| g);
+            let (a, z) = n.range();
             // An end a hair from a knot is cut at the knot: cut beside it, the piece would
             // start with a span that narrow, which nothing downstream samples well (a reader
             // stepping along it takes hundreds of steps and gets nowhere).
@@ -3488,6 +3498,9 @@ impl Writer {
             let (lo, hi) = (at_knot(lo), at_knot(hi));
             if lo >= a && hi <= z && hi - lo > hair && (lo - a > hair || z - hi > hair) {
                 return self.bspline_curve(&n.restricted(lo, hi));
+            }
+            if let Some(g) = &grown {
+                return self.bspline_curve(g);
             }
         }
         self.curve(c, t[0])

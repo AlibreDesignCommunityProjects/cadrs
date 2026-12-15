@@ -283,14 +283,14 @@ fn access_holds_those_who_use_it_not_the_author() {
         access(c, "Thick", Access::Document);
     })
     .unwrap();
-    // What it had stays, and changing another input keeps it.
+    // What it had set is the author's now, and changing another input keeps it so.
     let count = d.cfg().input_named("Count").unwrap().id;
     let has = |d: &Doc| {
         let c = d.of(i).configuration.as_ref().unwrap();
         c.values.get(count).cloned()
     };
     d.run(&d.change(i, vec![d.set("Thick", 12.0)]));
-    assert_eq!(has(&d), Some(InputValue::Number(6.0)));
+    assert_eq!(has(&d), Some(InputValue::Number(4.0)));
     let set = d.change(i, vec![d.set("Count", 5.0)]);
     let e = d.refused(&set);
     assert!(e.contains("can't be set from outside"), "{e}");
@@ -519,4 +519,88 @@ fn nothing_new_is_saved_unless_used() {
     for word in ["preset", "offer", "access", "unit", "description", "limits"] {
         assert!(!text.contains(word), "{word} in {text}");
     }
+}
+
+/// What an instance shows as its preset is what it follows: the defaults saved as a preset are
+/// that preset for a new instance, and one placed before it, or while presets aren't offered,
+/// isn't moved by it.
+#[test]
+fn a_preset_shown_is_followed() {
+    let mut d = Doc::new();
+    d.edit(|c| c.presets.clear()).unwrap();
+    let before = d.insert(None);
+    d.edit(|c| c.presets.push(Preset::new("Standard", c.defaults())))
+        .unwrap();
+    let after = d.insert(None);
+    let shown = |d: &Doc, i| {
+        let c = d.of(i).configuration.clone().unwrap().choice();
+        d.cfg().preset_of(&[], &c).map(|(p, m)| (p.name.clone(), m))
+    };
+    assert_eq!(shown(&d, before), None);
+    assert_eq!(shown(&d, after), Some(("Standard".into(), false)));
+    let thick = |d: &mut Doc, x: f64| {
+        let v = vals(d.cfg(), &[("Thick", x)], None);
+        d.edit(|c| c.presets[0].values = c.complete(&v)).unwrap();
+    };
+    thick(&mut d, 15.0);
+    assert_eq!((d.thick(before), d.thick(after)), (10.0, 15.0));
+    d.edit(|c| c.offer = Offer::ValuesOnly).unwrap();
+    thick(&mut d, 33.0);
+    assert_eq!(d.thick(after), 15.0);
+    // Typing a preset's very values picks it.
+    d.edit(|c| c.offer = Offer::default()).unwrap();
+    d.run(&d.change(before, vec![d.set("Thick", 33.0)]));
+    assert_eq!(shown(&d, before), Some(("Standard".into(), false)));
+}
+
+/// An input closed to those who use the studio is its author's on instances placed before too,
+/// beside values of their own; undone, each has its own again.
+#[test]
+fn a_closed_input_is_the_authors() {
+    let mut d = Doc::new();
+    let i = d.insert(None);
+    d.run(&d.change(i, vec![d.set("Count", 4.0), d.set("Thick", 12.0)]));
+    let count = |d: &Doc| {
+        let id = d.cfg().input_named("Count").unwrap().id;
+        d.of(i)
+            .configuration
+            .as_ref()
+            .unwrap()
+            .values
+            .get(id)
+            .cloned()
+    };
+    let close = |c: &mut Configuration, x: f64| {
+        access(c, "Count", Access::ReadOnly);
+        let n = c.inputs.iter_mut().find(|i| i.name == "Count").unwrap();
+        if let InputKind::Value { default, .. } = &mut n.kind {
+            *default = x;
+        }
+    };
+    d.edit(|c| close(c, 6.0)).unwrap();
+    assert_eq!(count(&d), Some(InputValue::Number(6.0)));
+    assert_eq!(d.thick(i), 12.0);
+    d.edit(|c| close(c, 7.0)).unwrap();
+    assert_eq!(count(&d), Some(InputValue::Number(7.0)));
+    d.h.undo(&mut d.d);
+    assert_eq!(count(&d), Some(InputValue::Number(6.0)));
+    d.h.undo(&mut d.d);
+    assert_eq!(count(&d), Some(InputValue::Number(4.0)));
+    d.h.redo(&mut d.d);
+    assert_eq!(count(&d), Some(InputValue::Number(6.0)));
+}
+
+/// An input an assembly sets by an expression can't be closed under it.
+#[test]
+fn an_input_an_assembly_sets_stays_open() {
+    let mut d = Doc::new();
+    let i = d.insert(None);
+    let id = d.cfg().input_named("Count").unwrap().id;
+    let asm = d.asm;
+    let a = d.d.element_mut(asm).unwrap().assembly_model_mut().unwrap();
+    a.instance_mut(i).unwrap().configuration_exprs = vec![(id, "3".into())];
+    let name = d.d.element(asm).unwrap().name.clone();
+    let e = d.edit(|c| access(c, "Count", Access::Private)).unwrap_err();
+    assert!(e.contains("Count is set by") && e.contains(&name), "{e}");
+    d.edit(|c| access(c, "Thick", Access::Private)).unwrap();
 }

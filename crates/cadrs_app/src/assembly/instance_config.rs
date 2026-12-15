@@ -43,8 +43,8 @@ const FORM: &str = "instance-config";
 pub struct ConfigureSession {
     pub assembly: ElementId,
     pub instances: Vec<InstanceId>,
-    /// The undo depth when it opened.
-    mark: usize,
+    /// The last undo step when it opened.
+    step: Option<u64>,
 }
 
 #[derive(Component)]
@@ -93,11 +93,11 @@ pub fn open(world: &mut World, assembly: ElementId, instances: Vec<InstanceId>) 
         ))
         .id();
     world.entity_mut(area).add_child(dialog);
-    let mark = world.resource::<ActiveDocument>().history.undo_len();
+    let step = world.resource::<ActiveDocument>().history.last_step();
     world.insert_resource(ConfigureSession {
         assembly,
         instances,
-        mark,
+        step,
     });
 }
 
@@ -138,6 +138,11 @@ fn sync(
     }
     let (assembly, instances) = (s.assembly, s.instances.clone());
     let shown = doc.active_element().is_some_and(|e| e.id == assembly);
+    // (Undone past where it opened: there is nothing of its own left to keep or take back.)
+    if doc.history.depth_of(s.step).is_none() {
+        commands.queue(close);
+        return;
+    }
     commands.queue(move |world: &mut World| {
         let now = form(world, assembly, &instances).filter(|_| shown);
         let Some((now, _)) = now else {
@@ -179,13 +184,17 @@ pub fn finish(world: &mut World) {
     };
     let label = "Configure instance";
     let mut doc = world.resource_mut::<ActiveDocument>();
-    if doc.history.undo_len() > s.mark && !doc.squash_since(s.mark, label) {
-        doc.squash_element_since(s.mark, s.assembly, label);
+    if let Some(mark) = doc.history.depth_of(s.step)
+        && doc.history.undo_len() > mark
+        && !doc.squash_since(mark, label)
+    {
+        doc.squash_element_since(mark, s.assembly, label);
     }
-    despawn(world);
+    close(world);
 }
 
-fn despawn(world: &mut World) {
+fn close(world: &mut World) {
+    world.remove_resource::<ConfigureSession>();
     let mut q = world.query_filtered::<Entity, With<ConfigureDialog>>();
     for e in q.iter(world).collect::<Vec<_>>() {
         world.entity_mut(e).despawn();
@@ -198,7 +207,11 @@ fn on_accept(
     mut commands: Commands,
 ) {
     if q.contains(ev.entity) {
-        commands.queue(finish);
+        commands.queue(|world: &mut World| {
+            if crate::config_form::settle(world, FORM) {
+                finish(world);
+            }
+        });
     }
 }
 
@@ -216,10 +229,12 @@ fn on_cancel(
         };
         crate::config_form::keeping_own_presets(world, |world| {
             let mut doc = world.resource_mut::<ActiveDocument>();
-            while doc.history.undo_len() > s.mark && doc.undo().is_some() {}
-            let mark = s.mark.min(doc.history.undo_len());
+            let Some(mark) = doc.history.depth_of(s.step) else {
+                return;
+            };
+            while doc.history.undo_len() > mark && doc.undo().is_some() {}
             doc.discard_since(mark);
         });
-        despawn(world);
+        close(world);
     });
 }

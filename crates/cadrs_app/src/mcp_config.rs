@@ -509,18 +509,34 @@ fn build(
                     }
                     v => Err(format!("{}: the {what} {v} is not a value", s.name)),
                 };
+                // (What isn't given stays, for an input of the same kind.)
+                let (was, had) = match before.map(|i| &i.kind) {
+                    Some(InputKind::Value {
+                        kind: k,
+                        default,
+                        limits,
+                    }) if *k == kind => (*default, limits.clone()),
+                    _ => (0.0, ValueLimits::default()),
+                };
                 let default = match &s.default {
-                    None => 0.0,
+                    None => was,
                     Some(v) => number("default", v)?,
                 };
+                let limit = |what: &str, v: &Option<Value>, had: Option<f64>| match v {
+                    None => Ok(had),
+                    Some(Value::String(t)) if t.trim().is_empty() => Ok(None),
+                    Some(v) => number(what, v).map(Some),
+                };
                 let limits = ValueLimits {
-                    min: s.min.as_ref().map(|v| number("minimum", v)).transpose()?,
-                    max: s.max.as_ref().map(|v| number("maximum", v)).transpose()?,
-                    allowed: s
-                        .allowed
-                        .iter()
-                        .map(|v| number("allowed value", v))
-                        .collect::<Result<_, _>>()?,
+                    min: limit("minimum", &s.min, had.min)?,
+                    max: limit("maximum", &s.max, had.max)?,
+                    allowed: match &s.allowed {
+                        None => had.allowed,
+                        Some(all) => all
+                            .iter()
+                            .map(|v| number("allowed value", v))
+                            .collect::<Result<_, _>>()?,
+                    },
                     whole: s.whole.unwrap_or_else(|| {
                         matches!(
                             before.map(|i| &i.kind),
@@ -1197,17 +1213,26 @@ mod tests {
         let mut w = kit();
         let inputs = |max: u32| {
             json!([
-                { "name": "Size", "kind": "List", "rows": ["Small", "Large"], "access": "private",
+                { "name": "Size", "kind": "List", "rows": ["Small", "Large"],
                   "parameters": [
                     { "parameter": "Extrude 1 · Depth", "values": ["5 mm", "10 mm"] },
                 ] },
                 { "name": "Width", "kind": "Length", "default": 10, "max": max,
                   "description": "Across the plate" },
                 { "name": "Holes", "kind": "Number", "default": "4 pcs", "whole": true,
-                  "unit": "pcs", "min": 1 },
+                  "unit": "pcs", "min": 1, "access": "private" },
             ])
         };
         let set = |w: &mut World, v: Value| crate::mcp::run(w, &Call::SetConfiguration(p(v)));
+        // (The assembly sets Size: it can't be closed to it.)
+        let mut closed = inputs(50);
+        closed[0]["access"] = json!("private");
+        let e = set(
+            &mut w,
+            json!({ "part_studio": "Part Studio 1", "inputs": closed }),
+        )
+        .unwrap_err();
+        assert!(e.contains("Size is set by Assembly 1"), "{e}");
         let c = set(
             &mut w,
             json!({ "part_studio": "Part Studio 1", "inputs": inputs(50), "presets": [
@@ -1216,11 +1241,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c["default_preset"], "Wide", "{c}");
-        assert_eq!(c["inputs"][0]["access"], "private");
+        assert_eq!(c["inputs"][2]["access"], "private");
         assert_eq!(c["inputs"][2]["unit"], "pcs");
         // Omitted: kept.
         let mut plain = inputs(60);
-        for k in ["description", "unit", "whole", "access"] {
+        for k in ["description", "unit", "whole", "access", "min", "max"] {
             for i in plain.as_array_mut().unwrap() {
                 i.as_object_mut().unwrap().remove(k);
             }
@@ -1233,7 +1258,9 @@ mod tests {
         assert_eq!(c["presets"][0]["values"]["Width"], 40.0, "{c}");
         assert_eq!(c["inputs"][1]["description"], "Across the plate");
         assert_eq!(c["inputs"][2]["whole"], true);
-        assert_eq!(c["inputs"][0]["access"], "private");
+        assert_eq!(c["inputs"][1]["max"], 50.0);
+        assert_eq!(c["inputs"][2]["min"], 1.0);
+        assert_eq!(c["inputs"][2]["access"], "private");
         let e = set(
             &mut w,
             json!({ "part_studio": "Part Studio 1", "inputs": inputs(30) }),
@@ -1259,7 +1286,7 @@ mod tests {
             true
         );
         for bad in [
-            json!({ "configuration": { "Size": "Small" } }),
+            json!({ "configuration": { "Holes": 5 } }),
             json!({ "configuration": { "Width": 70 } }),
             json!({ "configuration": { "Holes": 1.5 } }),
             json!({ "preset": "Narrow" }),

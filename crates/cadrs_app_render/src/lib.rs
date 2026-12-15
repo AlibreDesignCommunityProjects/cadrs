@@ -1048,7 +1048,11 @@ fn panel_body(b: &mut ChildSpawnerCommands, t: &Theme, m: &PanelModel) {
             })
             .with_children(|f| {
                 let values = c.complete(values);
-                f.spawn(ConfigForm::of(FORM, tab, c.clone(), values.into()).bundle());
+                f.spawn(
+                    ConfigForm::of(FORM, tab, c.clone(), values.into())
+                        .by_values()
+                        .bundle(),
+                );
             });
         }
 

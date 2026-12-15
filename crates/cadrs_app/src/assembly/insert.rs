@@ -1129,6 +1129,10 @@ pub fn slug(label: &str) -> String {
 /// Inserts `item` at `pose` (one command per part, so Undo removes them one by one; a linked
 /// item's parts together with the copies they need, one step, P3G.1).
 fn insert_item(world: &mut World, item: &Item, pose: Pose) {
+    // (What is typed in its configuration and not entered yet counts.)
+    if !crate::config_form::settle(world, "insert-config") {
+        return;
+    }
     let Some(element) = world.get_resource::<InsertSession>().map(|s| s.element) else {
         return;
     };
@@ -1508,7 +1512,11 @@ fn on_accept(
     mut commands: Commands,
 ) {
     if q.contains(ev.entity) {
-        commands.queue(accept);
+        commands.queue(|world: &mut World| {
+            if crate::config_form::settle(world, "insert-config") {
+                accept(world);
+            }
+        });
     }
 }
 

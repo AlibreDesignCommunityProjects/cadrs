@@ -439,6 +439,12 @@ fn scenario_configuration_interface() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configuration_typing() {
+    run_scenario("configuration_typing");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_configuration_uses() {
     run_scenario("configuration_uses");
 }

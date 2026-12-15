@@ -434,8 +434,14 @@ fn rebuild(world: &mut World) {
         .map(|(p, label)| (p.kind(el.features()), label))
         .collect();
     let own = cfg::assembly_targets::configurable_own(&el, &settings);
+    // (What reads a Value is listed under it.)
+    let readers: Vec<usize> = c
+        .inputs
+        .iter()
+        .map(|i| cfg::readers_of(el.features(), &i.name).len())
+        .collect();
     let key = PanelKey(format!(
-        "{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{choices:?}{}",
+        "{readers:?}{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{choices:?}{}",
         own.len()
     ));
     let mut q = world.query_filtered::<(Entity, &PanelKey), With<ConfigurationPanel>>();
@@ -1057,7 +1063,9 @@ pub fn configure_entries(
                     .find(|i| cfg::reads_input(el, t, i.id))
                     .map(|i| i.id)
             });
-            if inputs.len() > 1 {
+            // (A Value is named even alone: it is joined, not made a table of.)
+            let joins = |i: &&ConfigInput| matches!(i.kind, InputKind::Value { .. });
+            if inputs.len() > 1 || inputs.first().is_some_and(joins) {
                 MenuItem::new(format!("feature-configure-{p}"), label)
                     .checked(by.is_some())
                     .submenu(

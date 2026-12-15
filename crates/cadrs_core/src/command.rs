@@ -56,6 +56,11 @@ pub trait Command: fmt::Debug + Send + Sync + 'static {
     fn label(&self) -> String;
     /// The part of the document this command edits.
     fn scope(&self) -> Scope;
+    /// Other elements whose contents it changes for good, beside a [`Scope::Element`]: their
+    /// undo can't be worked out from the scope's.
+    fn also(&self, _doc: &Document) -> Vec<ElementId> {
+        Vec::new()
+    }
     /// Applies the command. It may leave the scope half-edited on error; [`History`] restores it.
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError>;
 }
@@ -82,6 +87,15 @@ impl Command for Batch {
             c.apply(doc)?;
         }
         Ok(())
+    }
+    fn also(&self, doc: &Document) -> Vec<ElementId> {
+        if !matches!(self.scope, Scope::Element(_)) {
+            return Vec::new();
+        }
+        let mut all: Vec<ElementId> = self.commands.iter().flat_map(|c| c.also(doc)).collect();
+        all.sort();
+        all.dedup();
+        all
     }
 }
 
@@ -281,7 +295,15 @@ impl History {
     /// is recorded.
     pub fn execute(&mut self, doc: &mut Document, cmd: &dyn Command) -> Result<(), CommandError> {
         let scope = cmd.scope();
-        let before = Snapshot::take(doc, scope)?;
+        let mut before = Snapshot::take(doc, scope)?;
+        let also = cmd.also(doc);
+        if !also.is_empty() {
+            let mut all = vec![before];
+            for id in also {
+                all.push(Snapshot::take(doc, Scope::Element(id))?);
+            }
+            before = Snapshot::Several(all);
+        }
         // (Sketches on parts left for later, with the app's switch on.)
         let deferring = crate::parts::Deferring::enter();
         let listed = crate::assembly::placed::listed(doc);
@@ -315,7 +337,7 @@ impl History {
             return Err(CommandError::Invalid(why));
         }
         drop(deferring);
-        let after = Snapshot::take(doc, scope)?;
+        let after = before.retake(doc)?;
         if after == before {
             // A no-op (e.g. renaming to the same name) is not worth an undo step.
             return Ok(());
@@ -362,6 +384,20 @@ impl History {
     /// past the history's limit).
     pub fn has_step(&self, id: u64) -> bool {
         self.undo.iter().any(|e| e.id == id)
+    }
+
+    /// How many steps are under and including step `id` ([`History::last_step`]; `None`: the
+    /// bottom), for [`History::squash_since`]; `None` when it was undone or dropped.
+    pub fn depth_of(&self, id: Option<u64>) -> Option<usize> {
+        match id {
+            None => Some(0),
+            Some(id) => self.undo.iter().position(|e| e.id == id).map(|k| k + 1),
+        }
+    }
+
+    /// The step above the first `mark` ([`History::last_step`]).
+    pub fn step_at(&self, mark: usize) -> Option<u64> {
+        self.undo.get(mark).map(|e| e.id)
     }
 
     /// Joins the last undo step into the one before it when that is step `onto`

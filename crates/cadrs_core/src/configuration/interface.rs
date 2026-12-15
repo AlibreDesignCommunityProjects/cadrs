@@ -23,7 +23,7 @@ use super::{
     InputKind, InputValue, InstanceConfiguration, ParamTarget, Resolved, ValueKind, activate,
     set_source_element, show_bom_column, taken_names,
 };
-use crate::assembly::InstanceId;
+use crate::assembly::{Instance, InstanceId};
 use crate::command::{Command, CommandError, Scope};
 use crate::document::{Document, Element};
 use crate::ids::{ConfigInputId, ElementId, PresetId};
@@ -213,25 +213,43 @@ impl Configuration {
                     modified: false,
                 }),
             },
-            None => self.defaults().into(),
+            None => {
+                let mut c = Choice::from(self.defaults());
+                c.preset = self.preset_like(&[], &c.values).map(|p| ChosenPreset {
+                    id: p.id,
+                    modified: false,
+                });
+                c
+            }
         }
     }
 
-    /// The offered or own (`own`) preset `choice` is from, and whether it was modified: the one
-    /// it names, else one with its very values.
+    /// The offered or own (`own`) preset with these very values.
+    pub fn preset_like<'a>(
+        &'a self,
+        own: &'a [Preset],
+        values: &ConfigValues,
+    ) -> Option<&'a Preset> {
+        let values = self.complete(values);
+        let mut all = self.offered_presets().iter().chain(own);
+        all.find(|p| self.complete(&p.values) == values)
+    }
+
+    /// The offered or own (`own`) preset `choice` names, and whether it was modified. (One with
+    /// the same values that it doesn't name isn't followed: [`Configuration::preset_like`].)
     pub fn preset_of<'a>(
         &'a self,
         own: &'a [Preset],
         choice: &Choice,
     ) -> Option<(&'a Preset, bool)> {
-        let all = || self.offered_presets().iter().chain(own);
-        let values = self.complete(&choice.values);
-        let same = |p: &Preset| self.complete(&p.values) == values;
-        choice
-            .preset
-            .and_then(|c| all().find(|p| p.id == c.id))
-            .map(|p| (p, !same(p)))
-            .or_else(|| all().find(|p| same(p)).map(|p| (p, false)))
+        let c = choice.preset?;
+        let p = self
+            .offered_presets()
+            .iter()
+            .chain(own)
+            .find(|p| p.id == c.id)?;
+        let same = self.complete(&p.values) == self.complete(&choice.values);
+        Some((p, c.modified || !same))
     }
 
     /// The preset the studio's own tab shows, and whether its values were changed since.
@@ -288,10 +306,14 @@ impl Configuration {
                     return Err(format!("{} can't be set from outside", input.name));
                 }
                 values.set(*id, v);
-                let preset = self.preset_of(own, choice).map(|(p, _)| ChosenPreset {
-                    id: p.id,
-                    modified: self.complete(&p.values) != values,
-                });
+                let preset = self
+                    .preset_of(own, choice)
+                    .map(|(p, _)| p)
+                    .or_else(|| self.preset_like(own, &values))
+                    .map(|p| ChosenPreset {
+                        id: p.id,
+                        modified: self.complete(&p.values) != values,
+                    });
                 Ok(Choice { values, preset })
             }
         }
@@ -445,8 +467,19 @@ impl ConfigInput {
             return Err(format!("{}: not a value", self.name));
         };
         let t = text.trim();
-        let t = match t.strip_suffix(self.unit.as_str()) {
-            Some(rest) if *kind == ValueKind::Number && !self.unit.is_empty() => rest.trim_end(),
+        // (Its unit in any case: "500 CC" for cc.)
+        let t = match t
+            .len()
+            .checked_sub(self.unit.len())
+            .and_then(|n| t.split_at_checked(n))
+        {
+            Some((rest, unit))
+                if *kind == ValueKind::Number
+                    && !unit.is_empty()
+                    && unit.to_lowercase() == self.unit.to_lowercase() =>
+            {
+                rest.trim_end()
+            }
             _ => t,
         };
         units
@@ -533,8 +566,82 @@ fn configured_tab(doc: &Document, id: ElementId) -> Option<&Element> {
         .find(|e| e.id == id && e.is_studio() && !e.configuration.is_empty())
 }
 
-/// Gives the instances of an unmodified preset the values it has now. Returns the tabs whose
-/// instances changed.
+/// The inputs of instance `i` that its assembly `el` sets: by an expression or by a column of
+/// its configuration.
+fn driven_inputs(el: &Element, i: &Instance) -> Vec<ConfigInputId> {
+    let columns = el.configuration.inputs.iter().flat_map(|x| &x.params);
+    i.configuration_exprs
+        .iter()
+        .map(|(x, _)| *x)
+        .chain(columns.filter_map(|p| match &p.target {
+            ParamTarget::InstanceInput {
+                instance, input, ..
+            } if *instance == i.id => Some(*input),
+            _ => None,
+        }))
+        .collect()
+}
+
+/// The inputs `new` closes to those who use the studio, which `old` let them set.
+fn newly_closed(old: &Configuration, new: &Configuration) -> Vec<ConfigInputId> {
+    new.inputs
+        .iter()
+        .filter(|i| !new.sets(i) && old.input(i.id).is_some_and(|o| old.sets(o)))
+        .map(|i| i.id)
+        .collect()
+}
+
+/// Why `studio`'s configuration can't become `new`: it closes an input an assembly sets.
+pub(super) fn closes_a_driven_input(
+    doc: &Document,
+    studio: &Element,
+    new: &Configuration,
+) -> Option<String> {
+    let closed = newly_closed(&studio.configuration, new);
+    if closed.is_empty() {
+        return None;
+    }
+    doc.elements.iter().find_map(|el| {
+        let a = el.assembly_model()?;
+        let of_studio = |i: &&Instance| super::assembly_targets::studio_of(i) == studio.id;
+        let id = a
+            .instances
+            .iter()
+            .filter(of_studio)
+            .flat_map(|i| driven_inputs(el, i))
+            .find(|id| closed.contains(id))?;
+        let name = &new.input(id)?.name;
+        Some(format!(
+            "{name} is set by {}, which needs it open to others",
+            el.name
+        ))
+    })
+}
+
+/// The assemblies whose instances lose a value of their own when `studio`'s configuration
+/// becomes `new` (an input closed to them takes its author's): an undo has to put it back.
+pub(super) fn overruled_assemblies(
+    doc: &Document,
+    studio: ElementId,
+    new: &Configuration,
+) -> Vec<ElementId> {
+    let closes = doc
+        .element(studio)
+        .is_some_and(|e| !newly_closed(&e.configuration, new).is_empty());
+    let has = |e: &&Element| {
+        e.assembly_model().is_some_and(|a| {
+            a.instances
+                .iter()
+                .any(|i| i.configuration.as_ref().is_some_and(|c| c.studio == studio))
+        })
+    };
+    let all = doc.elements.iter().filter(|_| closes).filter(has);
+    all.map(|e| e.id).collect()
+}
+
+/// Gives instances what their studio's author decides now: an unmodified preset's values, and
+/// of an input they can't set ([`Access`]) the preset's value, or the one new uses
+/// start from. Returns the tabs whose instances changed.
 pub(super) fn follow_presets(doc: &mut Document) -> Vec<ElementId> {
     let mut new: Vec<(usize, InstanceId, ConfigValues)> = Vec::new();
     for (k, el) in doc.elements.iter().enumerate() {
@@ -543,26 +650,45 @@ pub(super) fn follow_presets(doc: &mut Document) -> Vec<ElementId> {
         };
         for i in &a.instances {
             let Some(c) = &i.configuration else { continue };
-            let Some(id) = c.preset.filter(|p| !p.modified).map(|p| p.id) else {
-                continue;
-            };
             let Some(cfg) = configured_tab(doc, c.studio).map(|e| &e.configuration) else {
                 continue;
             };
-            let own = || {
-                doc.own_presets
-                    .iter()
-                    .filter(|o| o.studio == c.studio)
-                    .map(|o| &o.preset)
-            };
-            let Some(p) = cfg.presets.iter().chain(own()).find(|p| p.id == id) else {
-                continue;
-            };
-            // (An own preset the studio's limits have since ruled out is not followed.)
-            if cfg.check_preset(p, &doc.units).is_err() {
+            let closed = || cfg.inputs.iter().filter(|x| !x.access.settable());
+            if c.preset.is_none() && closed().next().is_none() {
                 continue;
             }
-            let values = cfg.complete(&p.values);
+            let own = own_presets(doc, c.studio);
+            let preset = match c.preset {
+                // (Deleted, or not offered any more: the instance keeps its values. So does one
+                // whose own preset the studio's limits have since ruled out.)
+                Some(p) => match cfg
+                    .offered_presets()
+                    .iter()
+                    .chain(&own)
+                    .find(|x| x.id == p.id)
+                    .filter(|x| cfg.check_preset(x, &doc.units).is_ok())
+                {
+                    Some(x) => Some((x, p.modified)),
+                    None => continue,
+                },
+                None => None,
+            };
+            let mut values = c.values.clone();
+            match preset {
+                Some((p, false)) => values = cfg.complete(&p.values),
+                _ => {
+                    let from = match preset {
+                        Some((p, _)) => cfg.complete(&p.values),
+                        None => cfg.starting().values,
+                    };
+                    let driven = driven_inputs(el, i);
+                    for x in closed().filter(|x| !driven.contains(&x.id)) {
+                        if let Some(v) = from.get(x.id) {
+                            values.set(x.id, v.clone());
+                        }
+                    }
+                }
+            }
             if values != c.values {
                 new.push((k, i.id, values));
             }

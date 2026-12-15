@@ -63,6 +63,8 @@ pub struct ConfigForm {
     pub driven: Vec<ConfigInputId>,
     /// The author's preview: no presets of one's own.
     pub preview: bool,
+    /// The host keeps the values alone: what has a preset's values reads as that preset.
+    pub by_values: bool,
 }
 
 impl ConfigForm {
@@ -83,7 +85,22 @@ impl ConfigForm {
             choice,
             driven: Vec::new(),
             preview: false,
+            by_values: false,
         }
+    }
+
+    pub fn by_values(mut self) -> Self {
+        self.by_values = true;
+        self
+    }
+
+    /// The preset chosen, and whether it was modified.
+    fn preset<'a>(&'a self, own: &'a [Preset]) -> Option<(&'a Preset, bool)> {
+        let c = &self.configuration;
+        c.preset_of(own, &self.choice).or_else(|| {
+            let like = || c.preset_like(own, &self.choice.values);
+            self.by_values.then(like)?.map(|p| (p, false))
+        })
     }
 
     /// The form as a column, filled by itself.
@@ -121,9 +138,22 @@ pub struct ConfigFormChange {
     pub choice: Choice,
 }
 
-/// What a form's rows were built from.
+/// A part of a form, built again by itself: typing in one input's field goes on while another's
+/// change is taken.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+enum Part {
+    Preset,
+    Input(ConfigInputId),
+    Foot,
+}
+
+/// What a [`Part`] was built from.
 #[derive(Component, Debug, PartialEq)]
-struct FormKey(String);
+struct PartKey(String);
+
+/// A [`Hint`] saying why what is typed above it was refused.
+#[derive(Component)]
+struct Refused;
 
 /// A control of form `.0`.
 #[derive(Component, Debug, Clone, Copy)]
@@ -158,25 +188,23 @@ const LABEL_W: f32 = 92.0;
 // ---------------------------------------------------------------------------------------------
 // The rows
 
-/// A form changed, or not filled yet.
-type Stale = Or<(Changed<ConfigForm>, Without<FormKey>)>;
-
 fn fill_forms(
     doc: Option<Res<ActiveDocument>>,
-    q: Query<Entity, Stale>,
-    q_forms: Query<Entity, With<ConfigForm>>,
+    q: Query<(Entity, Ref<ConfigForm>)>,
     mut commands: Commands,
 ) {
-    let forms: Vec<Entity> = if doc.is_some_and(|d| d.is_changed()) {
-        q_forms.iter().collect()
-    } else {
-        q.iter().filter(|e| q_forms.contains(*e)).collect()
-    };
+    let all = doc.is_some_and(|d| d.is_changed());
+    let forms: Vec<Entity> = q
+        .iter()
+        .filter(|(_, f)| all || f.is_changed())
+        .map(|(e, _)| e)
+        .collect();
     if !forms.is_empty() {
         commands.queue(move |world: &mut World| forms.into_iter().for_each(|f| fill(world, f)));
     }
 }
 
+/// Builds the parts of the form that changed.
 fn fill(world: &mut World, form: Entity) {
     let Some(f) = world.get::<ConfigForm>(form).cloned() else {
         return;
@@ -186,28 +214,95 @@ fn fill(world: &mut World, form: Entity) {
     };
     let (own, units) = (f.own(doc), doc.units);
     let theme = world.resource::<Theme>().clone();
-    let key = FormKey(format!("{f:?}{own:?}{units:?}{:?}", theme.background));
-    if world.get::<FormKey>(form) == Some(&key) {
-        return;
+    let c = &f.configuration;
+    let common = format!("{units:?}{:?}", theme.background);
+    let whole = format!("{f:?}{own:?}{common}");
+    let mut parts = vec![(Part::Preset, whole.clone())];
+    let resolved = c.resolve(&f.choice.values);
+    if c.offer != cfg::Offer::PresetsOnly {
+        let rows = c.inputs.iter().zip(&resolved).enumerate();
+        parts.extend(
+            rows.filter(|(_, (i, _))| i.access.visible())
+                .map(|(k, (i, r))| {
+                    let driven = f.driven.contains(&i.id);
+                    (
+                        Part::Input(i.id),
+                        format!("{k}{i:?}{r:?}{driven}{:?}{common}", c.offer),
+                    )
+                }),
+        );
     }
-    world
-        .entity_mut(form)
-        .insert(key)
-        .despawn_related::<Children>();
-    let mut commands = world.commands();
-    commands.entity(form).with_children(|b| {
-        preset_row(b, &theme, form, &f, &own);
-        if f.configuration.offer != cfg::Offer::PresetsOnly {
-            let resolved = f.configuration.resolve(&f.choice.values);
-            for (k, (input, r)) in f.configuration.inputs.iter().zip(resolved).enumerate() {
-                if input.access.visible() {
-                    input_row(b, &theme, form, &f, k + 1, input, r, &units);
+    parts.push((Part::Foot, whole));
+
+    let children = |w: &World| -> Vec<(Entity, Part)> {
+        let all = w.get::<Children>(form).into_iter().flat_map(|c| c.iter());
+        all.filter_map(|e| Some((e, *w.get::<Part>(e)?))).collect()
+    };
+    let mut now = children(world);
+    if !now.iter().map(|(_, p)| p).eq(parts.iter().map(|(p, _)| p)) {
+        world.entity_mut(form).despawn_related::<Children>();
+        world.entity_mut(form).with_children(|b| {
+            for (p, _) in &parts {
+                b.spawn((
+                    *p,
+                    PartKey(String::new()),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(3.0),
+                        ..default()
+                    },
+                ));
+            }
+        });
+        now = children(world);
+    }
+    for ((e, part), (_, key)) in now.into_iter().zip(parts) {
+        if world.get::<PartKey>(e).is_some_and(|k| k.0 == key) {
+            continue;
+        }
+        let focused = focused_in(world, e);
+        world
+            .entity_mut(e)
+            .insert(PartKey(key))
+            .despawn_related::<Children>();
+        let mut commands = world.commands();
+        commands.entity(e).with_children(|b| match part {
+            Part::Preset => preset_row(b, &theme, form, &f, &own),
+            Part::Input(id) => {
+                let rows = c.inputs.iter().zip(&resolved).enumerate();
+                for (k, (i, r)) in rows.filter(|(_, (i, _))| i.id == id) {
+                    input_row(b, &theme, form, &f, k + 1, i, *r, &units);
                 }
             }
+            Part::Foot => foot(b, &theme, form, &f, &own),
+        });
+        world.flush();
+        let empty = world.get::<Children>(e).is_none_or(|c| c.is_empty());
+        if let Some(mut n) = world.get_mut::<Node>(e) {
+            n.display = if empty { Display::None } else { Display::Flex };
         }
-        foot(b, &theme, form, &f, &own);
-    });
-    world.flush();
+        if let Some(name) = focused {
+            let mut q = world.query_filtered::<(Entity, &Name), With<cadrs_ui::TextInputField>>();
+            let field = q.iter(world).find(|(_, n)| **n == name).map(|(e, _)| e);
+            if let Some(field) = field {
+                world
+                    .resource_mut::<bevy::input_focus::InputFocus>()
+                    .set(field, bevy::input_focus::FocusCause::Navigated);
+            }
+        }
+    }
+}
+
+/// The name of the focused field, if it is in `part`.
+fn focused_in(world: &World, part: Entity) -> Option<Name> {
+    let focus = world
+        .get_resource::<bevy::input_focus::InputFocus>()?
+        .get()?;
+    let mut e = focus;
+    while e != part {
+        e = world.get::<ChildOf>(e)?.parent();
+    }
+    world.get::<Name>(focus).cloned()
 }
 
 /// The offered and own presets, in the order they are listed.
@@ -270,7 +365,7 @@ fn preset_row(
     if all.is_empty() {
         return;
     }
-    let now = f.configuration.preset_of(own, &f.choice);
+    let now = f.preset(own);
     b.spawn(line()).with_children(|r| {
         label(r, t, tr("config-preset"), "");
         let mut sel = Select::new(format!("{}-preset", f.name));
@@ -316,10 +411,15 @@ fn preset_row(
             ));
         }
     });
-    if let Some((p, _)) = now
-        && !p.description.is_empty()
-    {
-        note(b, t, p.description.clone(), LABEL_W + 6.0);
+    if let Some((p, modified)) = now {
+        // (Said in full: the list is narrow.)
+        if modified {
+            let text = tr_with("config-preset-differs", &[("name", &p.name)]);
+            note(b, t, text, LABEL_W + 6.0);
+        }
+        if !p.description.is_empty() {
+            note(b, t, p.description.clone(), LABEL_W + 6.0);
+        }
     }
 }
 
@@ -557,9 +657,13 @@ fn make(world: &mut World, form: Entity, change: ConfigChange) {
         (Err(why), ConfigChange::Input(id, _)) => show_error(world, form, *id, why),
         (Err(why), _) => {
             config_table::toast(world, why);
-            refill(world, form);
+            refill(world, form, None);
         }
         (Ok(choice), _) => {
+            let input = match &change {
+                ConfigChange::Input(id, _) => Some(*id),
+                _ => None,
+            };
             if choice != f.choice {
                 world.trigger(ConfigFormChange {
                     entity: form,
@@ -569,27 +673,54 @@ fn make(world: &mut World, form: Entity, change: ConfigChange) {
                 });
                 world.flush();
             }
-            refill(world, form);
+            refill(world, form, input);
         }
     }
 }
 
-/// Builds the form's rows again (as chosen: a change the document refused goes).
-fn refill(world: &mut World, form: Entity) {
-    if let Ok(mut e) = world.get_entity_mut(form) {
-        e.remove::<FormKey>();
+/// Builds `input`'s row, or every one, again as chosen (what was typed or refused goes).
+fn refill(world: &mut World, form: Entity, input: Option<ConfigInputId>) {
+    let parts: Vec<Entity> = world
+        .get::<Children>(form)
+        .map(|c| c.iter().collect())
+        .unwrap_or_default();
+    for e in parts {
+        let part = world.get::<Part>(e);
+        if input.is_none_or(|i| part == Some(&Part::Input(i)))
+            && let Some(mut k) = world.get_mut::<PartKey>(e)
+        {
+            k.0.clear();
+        }
     }
+    fill(world, form);
+}
+
+/// Takes what is typed in the form called `name` as Enter does (a dialog's ✓ calls it first).
+/// `false`: something in it was refused, as it says under the field, and the dialog stays.
+pub fn settle(world: &mut World, name: &str) -> bool {
+    config_table::commit_typed(world);
+    world.flush();
+    let Some(form) = form_named(world, name) else {
+        return true;
+    };
+    let mut q = world.query_filtered::<&Hint, With<Refused>>();
+    !q.iter(world).any(|h| h.0 == form)
 }
 
 fn show_error(world: &mut World, form: Entity, input: ConfigInputId, why: String) {
     let danger = world.resource::<Theme>().danger;
-    let mut q = world.query::<(&Hint, &mut Text, &mut TextColor, &mut Node)>();
-    for (h, mut text, mut color, mut node) in q.iter_mut(world) {
+    let mut q = world.query::<(Entity, &Hint, &mut Text, &mut TextColor, &mut Node)>();
+    let mut refused = Vec::new();
+    for (e, h, mut text, mut color, mut node) in q.iter_mut(world) {
         if h.0 == form && h.1 == input {
             text.0 = sentence(&why);
             color.0 = danger;
             node.display = Display::Flex;
+            refused.push(e);
         }
+    }
+    for e in refused {
+        world.entity_mut(e).insert(Refused);
     }
 }
 
@@ -690,7 +821,7 @@ fn on_button(a: On<Activate>, q: Query<&Control>, mut commands: Commands) {
 fn chosen(world: &World, form: Entity) -> Option<(Preset, bool, bool)> {
     let f = world.get::<ConfigForm>(form)?;
     let own = f.own(&world.resource::<ActiveDocument>().doc);
-    let (p, modified) = f.configuration.preset_of(&own, &f.choice)?;
+    let (p, modified) = f.preset(&own)?;
     Some((p.clone(), modified, own.iter().any(|o| o.id == p.id)))
 }
 
@@ -784,6 +915,23 @@ fn on_menu_action(
 
 /// Names a preset: a new one of what is chosen, or `renamed`.
 fn open_popup(world: &mut World, form: Entity, near: Entity, renamed: Option<Preset>) {
+    let at = crate::configuration_ui::below(world, near).unwrap_or_default();
+    let at = if near == form {
+        at - Vec2::new(0.0, 60.0)
+    } else {
+        at
+    };
+    spawn_popup(world, form, at, renamed, None);
+}
+
+/// The popup at `at`; `again`: what was typed in one that was refused, and why.
+fn spawn_popup(
+    world: &mut World,
+    form: Entity,
+    at: Vec2,
+    renamed: Option<Preset>,
+    again: Option<(String, String, String)>,
+) {
     let Some(f) = world.get::<ConfigForm>(form).cloned() else {
         return;
     };
@@ -801,18 +949,14 @@ fn open_popup(world: &mut World, form: Entity, near: Entity, renamed: Option<Pre
             String::new(),
         ),
     };
-    let at = crate::configuration_ui::below(world, near).unwrap_or_default();
-    let at = if near == form {
-        at - Vec2::new(0.0, 60.0)
-    } else {
-        at
-    };
+    let (name, description, error) = again.unwrap_or((name, description, String::new()));
     let theme = world.resource::<Theme>().clone();
     let mut commands = world.commands();
     let popup = NamePopup::new("config-preset-popup", title, at)
         .value(name)
         .description(tr("config-preset-description"))
         .description_value(description)
+        .error(error)
         .spawn(&mut commands, &theme);
     commands.entity(popup).insert((
         PresetPopup(f.name, renamed.map(|p| p.id)),
@@ -821,10 +965,16 @@ fn open_popup(world: &mut World, form: Entity, near: Entity, renamed: Option<Pre
     world.flush();
 }
 
-fn on_popup_commit(ev: On<NamePopupCommit>, q: Query<&PresetPopup>, mut commands: Commands) {
-    let Ok(PresetPopup(name, renamed)) = q.get(ev.entity).cloned() else {
+fn on_popup_commit(
+    ev: On<NamePopupCommit>,
+    q: Query<(&PresetPopup, &Node)>,
+    mut commands: Commands,
+) {
+    let Ok((PresetPopup(name, renamed), node)) = q.get(ev.entity).map(|(p, n)| (p.clone(), n))
+    else {
         return;
     };
+    let at = popup_place(node);
     let (title, description) = (ev.value.trim().to_string(), ev.description.clone());
     commands.queue(move |world: &mut World| {
         let Some(form) = form_named(world, &name) else {
@@ -835,20 +985,35 @@ fn on_popup_commit(ev: On<NamePopupCommit>, q: Query<&PresetPopup>, mut commands
         };
         let own = f.own(&world.resource::<ActiveDocument>().doc);
         let mut p = match renamed {
-            Some(id) => match own.into_iter().find(|p| p.id == id) {
+            Some(id) => match own.iter().find(|p| p.id == id).cloned() {
                 Some(p) => p,
                 None => return,
             },
             None => Preset::new("", f.choice.values.clone()),
         };
-        (p.name, p.description) = (title, description);
+        (p.name, p.description) = (title.clone(), description.clone());
         let id = p.id;
         let edit = OwnPresetEdit::Save(p);
         let studio = f.studio;
-        if run(world, &EditOwnPreset { studio, edit }) && renamed.is_none() {
-            make(world, form, ConfigChange::Preset(id));
+        let r = world
+            .resource_mut::<ActiveDocument>()
+            .execute(&EditOwnPreset { studio, edit });
+        match r {
+            Ok(()) if renamed.is_none() => make(world, form, ConfigChange::Preset(id)),
+            Ok(()) => {}
+            Err(e) => {
+                let renamed = renamed.and_then(|id| own.into_iter().find(|p| p.id == id));
+                let again = (title, description, sentence(&e.to_string()));
+                spawn_popup(world, form, at, renamed, Some(again));
+            }
         }
     });
+}
+
+/// Where a name popup stands, to open it again there.
+pub(crate) fn popup_place(node: &Node) -> Vec2 {
+    let px = |v: Val| if let Val::Px(x) = v { x } else { 0.0 };
+    Vec2::new(px(node.left), px(node.top))
 }
 
 /// Runs a command; an error shows as a toast. Whether it was applied.
@@ -860,8 +1025,8 @@ fn run(world: &mut World, cmd: &dyn cadrs_core::Command) -> bool {
     r.is_ok()
 }
 
-/// Runs `undo` (a dialog cancelled, its steps taken back) and keeps the presets saved
-/// meanwhile: they are one's own, not the dialog's.
+/// Runs `undo` (a dialog cancelled, its steps taken back) and keeps one's own presets as they
+/// are, saved or deleted meanwhile: they aren't the dialog's.
 pub(crate) fn keeping_own_presets(world: &mut World, undo: impl FnOnce(&mut World)) {
     let own = |w: &World| {
         w.get_resource::<ActiveDocument>()
@@ -871,6 +1036,17 @@ pub(crate) fn keeping_own_presets(world: &mut World, undo: impl FnOnce(&mut Worl
     let before = own(world);
     undo(world);
     let after = own(world);
+    let gone = |o: &cfg::OwnPreset| !before.iter().any(|b| b.preset.id == o.preset.id);
+    for o in after.iter().filter(|o| gone(o)) {
+        let edit = OwnPresetEdit::Delete(o.preset.id);
+        run(
+            world,
+            &EditOwnPreset {
+                studio: o.studio,
+                edit,
+            },
+        );
+    }
     for o in before.into_iter().filter(|o| !after.contains(o)) {
         run(
             world,

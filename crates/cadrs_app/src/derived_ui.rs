@@ -584,7 +584,11 @@ fn on_accept(
     mut commands: Commands,
 ) {
     if q.contains(ev.entity) {
-        commands.queue(accept);
+        commands.queue(|world: &mut World| {
+            if crate::config_form::settle(world, "derived-config") {
+                accept(world);
+            }
+        });
     }
 }
 
@@ -1737,6 +1741,7 @@ fn spawn_body(
                     c.clone(),
                     values.clone().into(),
                 )
+                .by_values()
                 .bundle(),
             );
         });

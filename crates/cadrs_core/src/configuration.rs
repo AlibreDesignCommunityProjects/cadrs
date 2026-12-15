@@ -1796,17 +1796,21 @@ impl Command for ConnectValue {
             crate::commands::refresh_studio(doc, self.element);
             return Ok(());
         }
-        let Some(CellValue::Expr(e)) = current(&self.target, features, &[], &[]) else {
-            return Err(CommandError::Invalid("no such parameter".into()));
-        };
-        let x = units
-            .eval(&e, q)
-            .map_err(|_| CommandError::Invalid(format!("{e} is not a plain value")))?;
-        let value = i
-            .admit(&InputValue::Number(x), &units)
-            .map_err(CommandError::Invalid)?;
         let mut values = el.configuration.active.clone();
-        values.set(self.input, value);
+        // The first to read it gives it its value; the next take the one it has, so what reads
+        // it already stays as it is.
+        if readers_of(features, &name).is_empty() {
+            let Some(CellValue::Expr(e)) = current(&self.target, features, &[], &[]) else {
+                return Err(CommandError::Invalid("no such parameter".into()));
+            };
+            let x = units
+                .eval(&e, q)
+                .map_err(|_| CommandError::Invalid(format!("{e} is not a plain value")))?;
+            let value = i
+                .admit(&InputValue::Number(x), &units)
+                .map_err(CommandError::Invalid)?;
+            values.set(self.input, value);
+        }
         if let Some(el) = doc.element_mut(self.element)
             && let ElementKind::PartStudio {
                 features,
@@ -2876,6 +2880,9 @@ impl Command for EditConfiguration {
     fn scope(&self) -> Scope {
         Scope::Element(self.element)
     }
+    fn also(&self, doc: &Document) -> Vec<ElementId> {
+        interface::overruled_assemblies(doc, self.element, &self.configuration)
+    }
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
         let el = doc
             .element(self.element)
@@ -2901,7 +2908,9 @@ impl Command for EditConfiguration {
         if let Some(p) = configuration.problem_in(&doc.units) {
             return Err(CommandError::Invalid(p));
         }
-        if let Some(p) = limits_broken(doc, self.element, &configuration) {
+        if let Some(p) = limits_broken(doc, self.element, &configuration)
+            .or_else(|| interface::closes_a_driven_input(doc, el, &configuration))
+        {
             return Err(CommandError::Invalid(p));
         }
         if let Some(n) = configuration.names().iter().find(|n| taken.contains(n)) {
@@ -3453,6 +3462,12 @@ impl Command for SetInstanceConfiguration {
                         .check_choice(&own_presets(doc, studio), &[now], v, &doc.units)
                         .map_err(CommandError::Invalid)?;
                     Some(InstanceConfiguration::new(studio, values))
+                }
+                None if el.configuration.offer == Offer::PresetsOnly => {
+                    return Err(CommandError::Invalid(format!(
+                        "{}: only its presets can be picked",
+                        el.name
+                    )));
                 }
                 None => None,
             };

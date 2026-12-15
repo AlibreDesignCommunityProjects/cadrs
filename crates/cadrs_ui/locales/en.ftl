@@ -8218,7 +8218,7 @@ config-add-input-tooltip = Add a List, Checkbox or Value input
 # The Configuration panel's button for the assembly's own properties, and its tooltip.
 config-properties = Properties
 config-properties-tooltip = Give the assembly its own part number, description or other property in each configuration
-config-empty = No configuration inputs. A List makes a table of configurations; a Checkbox turns features on or off. Values typed in are Variables (fx), which a List can set.
+config-empty = No configuration inputs. A Value is a length, an angle or a number others can set; a List makes a table of configurations; a Checkbox turns features on or off. Or right-click a feature, pick Configure, Expose as input and a field.
 # { $name } is the input's name.
 config-input-tooltip = { $name }: right-click for its limits, default and who can set it
 # The heading of a configuration table's first column (the configurations' names).
@@ -8248,6 +8248,8 @@ config-preset = Preset
 config-preset-custom = Custom
 # A preset whose values were changed since it was picked.
 config-preset-modified = { $name } (modified)
+# Under a modified preset, with the values' fields.
+config-preset-differs = Modified from { $name }
 # A preset the user saved, beside the author's.
 config-preset-mine = { $name } (mine)
 config-preset-reset = Back to { $name }

@@ -39,9 +39,10 @@ pub(super) fn config_fields(
 ) {
     f.push(Field::section(&tr("config-configuration")));
     if !c.offered_presets().is_empty() {
-        let now = c.preset_of(&[], &values.clone().into());
         let mut names: Vec<String> = c.offered_presets().iter().map(|p| p.name.clone()).collect();
-        let at = now.and_then(|(p, _)| c.offered_presets().iter().position(|x| x.id == p.id));
+        let at = c
+            .preset_like(&[], values)
+            .and_then(|p| c.offered_presets().iter().position(|x| x.id == p.id));
         // (No preset as it stands: said last.)
         if at.is_none() {
             names.push(tr("config-preset-custom"));

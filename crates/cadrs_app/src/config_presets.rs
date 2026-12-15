@@ -256,7 +256,7 @@ fn on_button(a: On<Activate>, q: Query<&Name>, q_row: Query<&PresetRow>, mut com
         match (what.as_str(), shown) {
             ("configuration-preset-add", _) => {
                 let at = below(world, e).unwrap_or_default() - Vec2::new(200.0, 0.0);
-                open_popup(world, at.max(Vec2::splat(8.0)), None);
+                open_popup(world, at.max(Vec2::splat(8.0)), None, None);
             }
             ("configuration-preset-update", Some(id)) => update(world, id),
             ("configuration-preset-revert", Some(id)) => show(world, id),
@@ -266,7 +266,13 @@ fn on_button(a: On<Activate>, q: Query<&Name>, q_row: Query<&PresetRow>, mut com
     });
 }
 
-fn open_popup(world: &mut World, at: Vec2, id: Option<PresetId>) {
+/// `again`: the name and description typed in one that was refused, and why.
+fn open_popup(
+    world: &mut World,
+    at: Vec2,
+    id: Option<PresetId>,
+    again: Option<(String, String, String)>,
+) {
     let Some((_, el)) = studio(world) else { return };
     let c = &el.configuration;
     let (title, name, description) = match id.and_then(|id| c.preset(id)) {
@@ -281,12 +287,14 @@ fn open_popup(world: &mut World, at: Vec2, id: Option<PresetId>) {
             String::new(),
         ),
     };
+    let (name, description, error) = again.unwrap_or((name, description, String::new()));
     let theme = world.resource::<Theme>().clone();
     let mut commands = world.commands();
     let popup = NamePopup::new("configuration-preset-popup", tr(title), at)
         .value(name)
         .description(tr("config-preset-description"))
         .description_value(description)
+        .error(error)
         .spawn(&mut commands, &theme);
     commands
         .entity(popup)
@@ -294,10 +302,15 @@ fn open_popup(world: &mut World, at: Vec2, id: Option<PresetId>) {
     world.flush();
 }
 
-fn on_popup_commit(ev: On<NamePopupCommit>, q: Query<&PresetName>, mut commands: Commands) {
-    let Ok(&PresetName(id)) = q.get(ev.entity) else {
+fn on_popup_commit(
+    ev: On<NamePopupCommit>,
+    q: Query<(&PresetName, &Node)>,
+    mut commands: Commands,
+) {
+    let Ok((&PresetName(id), node)) = q.get(ev.entity) else {
         return;
     };
+    let at = crate::config_form::popup_place(node);
     let (name, description) = (ev.value.clone(), ev.description.clone());
     commands.queue(move |world: &mut World| {
         let label = if id.is_some() {
@@ -305,20 +318,30 @@ fn on_popup_commit(ev: On<NamePopupCommit>, q: Query<&PresetName>, mut commands:
         } else {
             "Add preset"
         };
-        edit(world, label, |c, _| {
-            let id = id.unwrap_or_else(|| {
-                let p = Preset::new("", c.complete(&c.active));
-                let id = p.id;
-                c.presets.push(p);
-                c.active_preset = Some(id);
-                id
-            });
-            let Some(p) = c.preset_mut(id) else {
-                return false;
-            };
-            (p.name, p.description) = (name, description);
-            true
+        let Some((element, el)) = studio(world) else {
+            return;
+        };
+        let mut c = el.configuration.clone();
+        let of = id.unwrap_or_else(|| {
+            let p = Preset::new("", c.complete(&c.active));
+            let id = p.id;
+            c.presets.push(p);
+            c.active_preset = Some(id);
+            id
         });
+        let Some(p) = c.preset_mut(of) else { return };
+        (p.name, p.description) = (name.clone(), description.clone());
+        let r = world.resource_mut::<ActiveDocument>().execute(
+            &cadrs_core::configuration::EditConfiguration {
+                element,
+                configuration: c,
+                label: label.into(),
+            },
+        );
+        if let Err(e) = r {
+            let why = crate::config_form::sentence(&e.to_string());
+            open_popup(world, at, id, Some((name, description, why)));
+        }
     });
 }
 
@@ -374,7 +397,7 @@ fn on_menu_action(
         move |world: &mut World| match item.strip_prefix("configuration-preset-") {
             Some("show") => show(world, id),
             Some("set") => update(world, id),
-            Some("edit") => open_popup(world, at, Some(id)),
+            Some("edit") => open_popup(world, at, Some(id), None),
             Some("default") => edit(world, "Set default preset", |c, _| {
                 c.default_preset = (c.default_preset != Some(id)).then_some(id);
                 true

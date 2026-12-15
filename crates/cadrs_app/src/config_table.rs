@@ -1476,6 +1476,27 @@ struct FieldEdit {
     refocus: Option<(String, Entity, u8)>,
 }
 
+/// Commits what is typed and not committed yet, now: a dialog's ✓ comes before
+/// [`commit_on_blur`] does.
+pub(crate) fn commit_typed(world: &mut World) {
+    let Some(mut edit) = world.get_resource_mut::<FieldEdit>() else {
+        return;
+    };
+    let (ed, mut pending) = (edit.editing.take(), std::mem::take(&mut edit.pending));
+    if let Some(ed) = ed {
+        let now = world
+            .get::<bevy::text::EditableText>(ed.field)
+            .map_or(ed.now, |t| t.value().to_string());
+        let now = now.trim();
+        if now != ed.at_focus.trim() {
+            pending.push((ed.element, ed.role, now.to_string()));
+        }
+    }
+    for (element, role, value) in pending {
+        commit_text(world, element, role, value);
+    }
+}
+
 /// Leaving a table field after typing in it commits what was typed, as Enter does.
 #[allow(clippy::too_many_arguments)]
 fn commit_on_blur(
@@ -1493,9 +1514,13 @@ fn commit_on_blur(
             if frames > 0 {
                 edit.refocus = Some((name, old, frames - 1));
             }
-        } else if focus.get().is_none_or(|e| e == old) {
+        } else if focus.get().is_none_or(|e| e == old) && !q_text.contains(old) {
             if let Some((field, ..)) = q_text.iter().find(|(_, _, n)| n.as_str() == name) {
                 focus.set(field, bevy::input_focus::FocusCause::Navigated);
+                // (A change can rebuild it again in the next frames.)
+                if frames > 0 {
+                    edit.refocus = Some((name, field, frames - 1));
+                }
             } else if frames > 0 {
                 // (A form fills itself a frame later.)
                 edit.refocus = Some((name, old, frames - 1));

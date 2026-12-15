@@ -353,10 +353,11 @@ fn split_allowed(text: &str) -> impl Iterator<Item = &str> {
     text.split(sep).map(str::trim).filter(|p| !p.is_empty())
 }
 
-/// The input as the fields say, from `old`.
+/// The input as the fields say, from `old` (`used`: the values it has in presets and as shown).
 fn read(
     world: &mut World,
     old: &ConfigInput,
+    used: &[f64],
     units: &cadrs_sketch::units::Units,
 ) -> Result<ConfigInput, String> {
     let mut i = old.clone();
@@ -376,7 +377,18 @@ fn read(
                 default: checked(world, "checked"),
             };
         }
-        InputKind::Value { .. } => {
+        InputKind::Value {
+            kind: was,
+            default,
+            limits,
+        } => {
+            let was = *was;
+            let known: Vec<f64> = std::iter::once(*default)
+                .chain(limits.min)
+                .chain(limits.max)
+                .chain(limits.allowed.iter().copied())
+                .chain(used.iter().copied())
+                .collect();
             let kind = ValueKind::ALL[selected(world, "type").min(ValueKind::ALL.len() - 1)];
             let number = kind == ValueKind::Number;
             i.unit = if number {
@@ -395,18 +407,27 @@ fn read(
                 let e = e.split_once(": ").map_or(e.clone(), |(_, e)| e.to_string());
                 format!("{}: {e}", tr(key))
             };
+            // What is shown rounded is kept as it is: a field not edited, or a limit typed as a
+            // value of the input's reads (its presets', the one shown).
+            let near = |x: f64| -> f64 {
+                let is = |k: &&f64| {
+                    kind == was && (old.show(**k, Some(units)) == old.show(x, Some(units)))
+                };
+                known.iter().find(is).copied().unwrap_or(x)
+            };
             let mut one = |name: &str, key: &str| -> Result<Option<f64>, String> {
                 let text = field(world, name);
                 if text.is_empty() {
                     return Ok(None);
                 }
-                i.parse(&text, units).map(Some).map_err(|e| said(key, e))
+                let x = i.parse(&text, units).map_err(|e| said(key, e))?;
+                Ok(Some(near(x)))
             };
             let min = one("min", "config-input-min")?;
             let max = one("max", "config-input-max")?;
             let default = one("default", "config-input-default")?.unwrap_or(0.0);
             let allowed = split_allowed(&field(world, "allowed"))
-                .map(|p| i.parse(p, units))
+                .map(|p| i.parse(p, units).map(near))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| said("config-input-allowed", e))?;
             let limits = ValueLimits {
@@ -460,12 +481,23 @@ fn apply(world: &mut World, d: &InputDialog) -> Result<Option<String>, String> {
         .and_then(|e| e.configuration.input(d.input))
         .cloned()
         .ok_or_else(gone)?;
-    let new = read(world, &old, &units)?;
+    let used: Vec<f64> = doc
+        .element(d.element)
+        .map(|e| &e.configuration)
+        .into_iter()
+        .flat_map(|c| c.presets.iter().map(|p| &p.values).chain([&c.active]))
+        .filter_map(|v| match v.get(d.input) {
+            Some(InputValue::Number(x)) => Some(*x),
+            _ => None,
+        })
+        .collect();
+    let new = read(world, &old, &used, &units)?;
     if new == old {
         return Ok(None);
     }
     let mut doc = world.resource_mut::<ActiveDocument>();
     let mark = doc.history.undo_len();
+    let opened = doc.history.last_step();
     let renamed = new.name != old.name;
     // (A List's name is its title alone.)
     if renamed && old.defines_variable() {
@@ -519,7 +551,14 @@ fn apply(world: &mut World, d: &InputDialog) -> Result<Option<String>, String> {
         doc.discard_since(mark);
         return Err(e.to_string());
     }
-    doc.squash_since(mark, label);
+    // (An input closed to instances undoes in their assemblies too: not one scope.)
+    if renamed && !doc.squash_since(mark, label) {
+        let first = doc.history.undo_len().saturating_sub(1) > mark;
+        let onto = first.then(|| doc.history.step_at(mark)).flatten();
+        if let Some(onto) = onto.filter(|s| Some(*s) != opened) {
+            doc.history.join_last(onto);
+        }
+    }
     Ok(moved)
 }
 

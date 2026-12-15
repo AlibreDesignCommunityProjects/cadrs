@@ -51,6 +51,10 @@ Right-click an input, in the panel or at the top of the feature list, and pick *
 or a placed instance breaks are refused. If the value you are showing is outside the new limits, it
 moves to the nearest one allowed.
 
+When you make an input read only or private, parts already placed take your value for it, and follow
+it from then on; undo gives them theirs back. An input that an assembly sets itself, by an
+expression or in its configuration table, can't be closed until the assembly stops setting it.
+
 #### Presets
 
 A preset is a named combination of values, such as "V8 5.0". Set the inputs as you want them, then
@@ -68,13 +72,15 @@ press **+** beside **Presets** in the panel.
 
 An assembly instance on a preset follows it when you update the preset. An instance whose values
 were changed afterwards ("V8 5.0 (modified)") keeps its values, as do instances of a preset you
-delete. Drawing views, derived parts, renders and CAM setups take a preset's values when you pick
+delete. Read only and private inputs are yours in either case: they always take the preset's value,
+or the default. Drawing views, derived parts, renders and CAM setups take a preset's values when you pick
 it, and don't follow it later.
 
 #### Use an input
 
 To make a feature use a Value input, right-click the feature in the list ▸ **Configure** ▸ the
-field (Depth, or a sketch's D1, D2…) ▸ the input; or type `#Length` (the input's name) in the
+field (Depth, or a sketch's D1, D2…) ▸ the input. The first field gives the input its value; the
+next ones take the value it has. Or type `#Length` (the input's name) in the
 field. The panel lists what uses each input under it. A value typed in such a field afterwards
 sets the input in the configuration shown, and is refused outside its limits. Picking the same
 entry again disconnects the field, which keeps its value. The sketch option **Show dimension

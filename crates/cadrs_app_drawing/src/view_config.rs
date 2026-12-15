@@ -147,7 +147,7 @@ pub(super) fn plugin(app: &mut App) {
 fn open(world: &mut World, id: ViewId, el: &Element, values: ConfigValues) {
     let t = world.resource::<Theme>().clone();
     let tf = t.clone();
-    let form = ConfigForm::new(FORM, el, values.into());
+    let form = ConfigForm::new(FORM, el, values.into()).by_values();
     world.spawn((
         ViewConfigDialog(id),
         DespawnOnExit(AppState::Document),
@@ -191,6 +191,9 @@ fn on_button(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
         _ => return,
     };
     commands.queue(move |world: &mut World| {
+        if ok && !cadrs_app::config_form::settle(world, FORM) {
+            return;
+        }
         let mut q = world.query::<(Entity, &ViewConfigDialog)>();
         let Some((e, id)) = q.iter(world).map(|(e, d)| (e, d.0)).next() else {
             return;

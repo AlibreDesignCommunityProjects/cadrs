@@ -858,19 +858,20 @@ pub struct ConfigInputSpec {
     #[serde(default)]
     pub rows: Vec<String>,
     /// The default: a List's row name (omitted: the first), a Checkbox's true or false, a
-    /// Value's number or value with its unit.
+    /// Value's number or value with its unit (omitted: as it was).
     #[serde(default)]
     pub default: Option<serde_json::Value>,
-    /// A Value's smallest and largest value (ends included): a number or a value with its unit.
+    /// A Value's smallest and largest value (ends included): a number or a value with its unit;
+    /// "" for none. Omitted, as are the fields below: as it was.
     #[serde(default)]
     pub min: Option<serde_json::Value>,
     #[serde(default)]
     pub max: Option<serde_json::Value>,
-    /// A Value's allowed values (empty: any in the range); compared as values, so "1 cm"
+    /// A Value's allowed values ([]: any in the range); compared as values, so "1 cm"
     /// equals "10 mm".
     #[serde(default)]
-    pub allowed: Vec<serde_json::Value>,
-    /// A Number: whole numbers only (a count). Omitted, as are the next three: as it was.
+    pub allowed: Option<Vec<serde_json::Value>>,
+    /// A Number: whole numbers only (a count).
     #[serde(default)]
     pub whole: Option<bool>,
     /// A Number's unit, for show ("cc").

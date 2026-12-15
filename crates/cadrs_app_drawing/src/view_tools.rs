@@ -1947,6 +1947,10 @@ fn fit_insert_scale(
 
 /// A click with a view tool active.
 fn tool_click(world: &mut World, p: Vec2) {
+    // (What is typed in the card's configuration and not entered yet counts.)
+    if !cadrs_app::config_form::settle(world, FORM) {
+        return;
+    }
     if super::view_kind_tools::click(world, p, false) {
         return;
     }

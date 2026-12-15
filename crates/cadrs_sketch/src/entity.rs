@@ -730,6 +730,92 @@ fn move_end(s: &mut Sketch, line: CurveId, corner: PointId, with: PointId) {
     }
 }
 
+#[cfg(test)]
+mod fillet_held_tests;
+
+/// True if `curve` is a projection whose source puts its ends back when the document
+/// regenerates (a plane's line is not: its ends move along it).
+fn ends_held_by_source(s: &Sketch, curve: CurveId) -> bool {
+    s.constraints.values().any(|c| {
+        matches!(*c, ConstraintOf::Use(CurveRef::Curve(k), link) if k == curve
+            && !(matches!(link, crate::Link::Plane(_)) && s.carriers.contains_key(curve)))
+    })
+}
+
+/// The points a Symmetric constraint between two lines or two arcs pairs, less the ones on
+/// the mirror line that both share.
+fn symmetric_pairs(
+    s: &Sketch,
+    a: CurveId,
+    b: CurveId,
+    axis: CurveRef,
+) -> Option<Vec<(PointId, PointId)>> {
+    let axis = crate::dimension::line_ends(s, axis)?;
+    let ends = |x, y| crate::solve::symmetric_ends(s, x, y, axis);
+    let mut pairs = match (s.curves.get(a)?.kind, s.curves.get(b)?.kind) {
+        (CurveKind::Line { a: a1, b: b1 }, CurveKind::Line { a: a2, b: b2 }) => {
+            ends((a1, b1), (a2, b2)).to_vec()
+        }
+        (
+            CurveKind::Arc {
+                center: c1,
+                start: s1,
+                end: e1,
+            },
+            CurveKind::Arc {
+                center: c2,
+                start: s2,
+                end: e2,
+            },
+        ) => [vec![(c1, c2)], ends((s1, e1), (s2, e2)).to_vec()].concat(),
+        _ => return None,
+    };
+    pairs.retain(|(p, q)| p != q);
+    Some(pairs)
+}
+
+/// Moves Fix and Symmetric from `curve` to its points, before a fillet trims its end (issue
+/// #686). On the curve they hold the trimmed end where the corner was, which conflicts with
+/// the fillet. On the points they hold the corner, which stays as the virtual sharp.
+fn hold_by_points(s: &mut Sketch, curve: CurveId) {
+    let me = CurveRef::Curve(curve);
+    let held: Vec<_> = s
+        .constraints
+        .iter()
+        .filter(|(_, c)| match **c {
+            ConstraintOf::FixCurve(k) => k == me,
+            ConstraintOf::SymmetricCurves(a, b, _) => a == me || b == me,
+            _ => false,
+        })
+        .map(|(id, c)| (id, *c))
+        .collect();
+    for (id, c) in held {
+        let on_points: Vec<_> = match c {
+            ConstraintOf::FixCurve(_) => s
+                .curve_points(curve)
+                .into_iter()
+                .map(|p| ConstraintOf::FixPoint(PointRef::Point(p)))
+                .collect(),
+            ConstraintOf::SymmetricCurves(CurveRef::Curve(a), CurveRef::Curve(b), axis) => {
+                let Some(pairs) = symmetric_pairs(s, a, b, axis) else {
+                    continue;
+                };
+                pairs
+                    .into_iter()
+                    .map(|(p, q)| {
+                        ConstraintOf::SymmetricPoints(PointRef::Point(p), PointRef::Point(q), axis)
+                    })
+                    .collect()
+            }
+            _ => continue,
+        };
+        s.constraints.remove(id);
+        for c in on_points {
+            s.add_constraint(c);
+        }
+    }
+}
+
 /// Fillets the corner where two lines, a line and an arc, or two arcs meet (S9.1). Returns
 /// the fillet arc.
 pub fn fillet(
@@ -740,6 +826,11 @@ pub fn fillet(
 ) -> Result<CurveId, String> {
     let [(l1, _), (l2, _)] = fillet_corner(s, corner).ok_or("not a corner of two lines or arcs")?;
     let (t1, t2, center) = fillet_geometry(s, corner, radius).ok_or("the fillet does not fit")?;
+    if ends_held_by_source(s, l1) || ends_held_by_source(s, l2) {
+        return Err("a used curve cannot be trimmed: its source holds its ends".into());
+    }
+    hold_by_points(s, l1);
+    hold_by_points(s, l2);
     let construction = s.curves[l1].construction && s.curves[l2].construction;
     let (p1, p2, pc) = (s.add_point(t1), s.add_point(t2), s.add_point(center));
     s.quiet.points.extend([p1, p2]);

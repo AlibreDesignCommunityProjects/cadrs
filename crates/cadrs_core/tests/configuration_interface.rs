@@ -336,6 +336,11 @@ fn presets_only_takes_presets_alone() {
     assert!(e.unwrap_err().contains("needs a preset"));
 
     let i = d.insert(None);
+    // With no default, a new use starts from the first preset.
+    let mut c = d.cfg().clone();
+    c.offer = Offer::PresetsOnly;
+    assert_eq!(c.default_preset, None);
+    assert_eq!(c.starting().preset.map(|p| p.id), Some(c.presets[0].id));
     d.edit(|c| {
         c.offer = Offer::PresetsOnly;
         c.default_preset = Some(c.presets[0].id);

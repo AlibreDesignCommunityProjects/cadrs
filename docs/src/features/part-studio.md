@@ -26,13 +26,52 @@ A configured Part Studio shows its configuration at the top of the feature list,
 value in one line ("M8, 40, A4"); its tooltip names each input. Click it to open the
 **Configuration** panel and pick another.
 
-A Value input (a Length, an Angle or a Number; **Add input ▸ Value** in the panel) can be
-limited under its row in the panel:
-**limits** take a minimum and a maximum (ends included; empty, no limit) and **allowed** a list
-of the only values it may take, separated by `;` (`100 mm; 200 mm; 400 mm`). With allowed values
-the value is picked from a drop-down. A value outside the limits is refused, in the panel, for an
-assembly instance and through MCP, and the configuration stays as it was; so are limits that
-the value shown or an instance's value breaks. The default moves into new limits.
+To give others a field of your design to set, right-click its feature ▸ **Configure** ▸ **Expose
+as input** ▸ the field. The field becomes an input, and its properties open.
+
+#### An input's properties
+
+Right-click an input, in the panel or at the top of the feature list, and pick **Properties…**:
+
+- **Name** and **Description**: what it is called, and what it is for. Those who set the input see
+  the description when they point at its name.
+- **Type**: Length, Angle or Number. A Number can have a **Unit** shown after it, such as cc, and
+  take **Whole numbers only**, as a count of cylinders does.
+- **Default**: the value a new use starts with.
+- **Minimum** and **Maximum** (both allowed themselves; empty, no limit), and **Allowed values**:
+  the only values it may take, separated by `;` (`100 mm; 200 mm; 400 mm`), which are then picked
+  from a list.
+- **Who can set it**, where the design is used:
+  - **Everyone** (the default).
+  - **This document**: for parts used in this document only.
+  - **Read only**: others see the value, which comes from the preset or the default.
+  - **Private**: others don't see it. This keeps the form short; it doesn't keep the value secret.
+
+**OK** makes the change as one undo step, or says in the dialog what is wrong. Limits that a preset
+or a placed instance breaks are refused. If the value you are showing is outside the new limits, it
+moves to the nearest one allowed.
+
+#### Presets
+
+A preset is a named combination of values, such as "V8 5.0". Set the inputs as you want them, then
+press **+** beside **Presets** in the panel.
+
+- Click a preset to show it.
+- Change values with a preset shown, and its row offers **Update** and **Revert**.
+- Right-click it to rename, duplicate, move or delete it, or to make it the default, which new
+  uses start from.
+- **Users pick** decides what others get: presets and their own values, **Presets only** (the
+  inputs are not shown), or their own values only.
+- **Users can save their own presets** lets them keep combinations of their own. Those are saved in
+  the document that uses the design.
+- **Preview** shows the form others get. Trying it changes nothing.
+
+An assembly instance on a preset follows it when you update the preset. An instance whose values
+were changed afterwards ("V8 5.0 (modified)") keeps its values, as do instances of a preset you
+delete. Drawing views, derived parts, renders and CAM setups take a preset's values when you pick
+it, and don't follow it later.
+
+#### Use an input
 
 To make a feature use a Value input, right-click the feature in the list ▸ **Configure** ▸ the
 field (Depth, or a sketch's D1, D2…) ▸ the input; or type `#Length` (the input's name) in the

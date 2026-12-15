@@ -2632,9 +2632,11 @@ fn spawn_input_node(
             Pickable::default(),
         ));
         if let Some(clip) = world.get::<ChildOf>(title).map(|c| c.parent()) {
-            world
-                .entity_mut(clip)
-                .insert((ConfigRole::Title(id), cadrs_ui::InlineEdit::default()));
+            world.entity_mut(clip).insert((
+                ConfigRole::Title(id),
+                cadrs_ui::InlineEdit::default(),
+                cadrs_ui::ContextMenuTarget,
+            ));
         }
     }
     // An output socket level with each output's row.
@@ -3316,15 +3318,6 @@ fn header_configuration(
     if c.inputs.is_empty() {
         return None;
     }
-    // A value as the workspace shows it: a length in its units.
-    let value = |x: f64, kind: &cfg::ValueKind| match kind {
-        cfg::ValueKind::Length => {
-            let n = format!("{:.6}", x / units.length.mm());
-            let n = n.trim_end_matches('0').trim_end_matches('.');
-            format!("{n} {}", units.length.symbol())
-        }
-        _ => kind.plain(x),
-    };
     let resolved: Vec<_> = c.inputs.iter().zip(c.resolve(&c.active)).collect();
     // "M8, 20 mm, No Chamfer": each input's row, value or (un)checked name, in the user's
     // language.
@@ -3338,8 +3331,8 @@ fn header_configuration(
                     "node-view-configuration-unchecked",
                     &[("name", &i.name)],
                 ),
-                (cfg::Resolved::Number(x), InputKind::Value { kind, .. }) => {
-                    format!("{} {}", i.name, value(*x, kind))
+                (cfg::Resolved::Number(x), InputKind::Value { .. }) => {
+                    format!("{} {}", i.name, i.show(*x, Some(units)))
                 }
                 _ => return None,
             })
@@ -3356,7 +3349,7 @@ fn header_configuration(
                 (cfg::Resolved::Checked(b), _) => {
                     tr(if *b { "config-yes" } else { "config-no" }).to_string()
                 }
-                (cfg::Resolved::Number(x), InputKind::Value { kind, .. }) => value(*x, kind),
+                (cfg::Resolved::Number(x), InputKind::Value { .. }) => i.show(*x, Some(units)),
                 _ => String::new(),
             };
             format!("{}: {v}", i.name)

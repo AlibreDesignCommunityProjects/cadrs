@@ -8165,15 +8165,8 @@ node-view-input-value = Input Value
 node-view-output-name = name
 node-view-output-type = type
 node-view-output-value = value
-# A Value input's limits, under its row in the Configuration panel and the node: a range (from, to) and a list of the only values allowed; empty fields mean no limit.
-config-limit-range = limits
-config-limit-min = Minimum (empty: none)
-config-limit-max = Maximum (empty: none)
-config-limit-none = none
-config-limit-allowed = allowed
-config-limit-allowed-tooltip = The only values allowed, separated by ; (empty: any value within the limits)
 # Under a Value input in the Configuration panel when no feature uses it yet; { $name } is the input's name.
-config-value-unused = Nothing uses #{ $name } yet: right-click a feature ▸ Configure ▸ a field ▸ { $name }, or type #{ $name } in the field. Typing a value in that field then sets { $name }, within its limits.
+config-value-unused = Nothing uses #{ $name } yet: right-click a feature, pick Configure, a field and { $name }, or type #{ $name } in the field. Typing a value in that field then sets { $name }, within its limits.
 # Under a Value input: the feature fields that use it ("Extrude 1 · Depth, Sketch 1 · D2").
 config-value-read-by = Used by { $list }. A value typed in these fields sets it, within its limits.
 # Tooltip of a configuration's heading in an input node.
@@ -8227,7 +8220,7 @@ config-properties = Properties
 config-properties-tooltip = Give the assembly its own part number, description or other property in each configuration
 config-empty = No configuration inputs. A List makes a table of configurations; a Checkbox turns features on or off. Values typed in are Variables (fx), which a List can set.
 # { $name } is the input's name.
-config-input-tooltip = { $name }: right-click to rename, move or delete
+config-input-tooltip = { $name }: right-click for its limits, default and who can set it
 # The heading of a configuration table's first column (the configurations' names).
 config-configuration = Configuration
 # Marks the default configuration of a List.
@@ -8249,6 +8242,81 @@ config-configure = Configure
 config-instance-configuration = Configuration
 # The Insert dialog's configuration section for the picked item; { $name } is its Part Studio.
 config-insert-title = Configuration of { $name }
+# The configuration form (Insert dialog, an instance's Configure…, Derived, drawings, render).
+config-preset = Preset
+# No preset: values of one's own.
+config-preset-custom = Custom
+# A preset whose values were changed since it was picked.
+config-preset-modified = { $name } (modified)
+# A preset the user saved, beside the author's.
+config-preset-mine = { $name } (mine)
+config-preset-reset = Back to { $name }
+config-preset-more = Save, update or delete presets
+config-preset-save-as = Save as preset…
+config-preset-update = Update { $name }
+config-preset-rename-title = Rename preset
+config-preset-save-title = Save as preset
+config-preset-edit-title = Edit preset
+# The name a preset of one's own starts with.
+config-preset-my = My preset
+config-preset-description = Description (optional)
+config-reset = Reset to defaults
+config-read-only = Set by the author: it comes with the preset, or is fixed
+config-driven = Set by an expression in this assembly
+# A value's limits, under its field.
+config-range = { $min } to { $max }
+config-range-min = At least { $min }
+config-range-max = At most { $max }
+config-range-whole = { $range }, whole numbers
+config-whole = Whole numbers
+# An instance's menu: opens the form.
+config-configure-open = Configure…
+config-configure-title = Configure { $name }
+config-configure-several = Configure { $count } instances
+config-configure-shared = Shows { $name }. A change is made to all of them.
+# The author's presets in the Configuration panel.
+config-presets = Presets
+config-presets-empty = Name a combination of values, such as "V8 5.0", for others to pick.
+config-preset-add-tooltip = Save the values shown as a preset
+config-preset-tooltip = Click to show it here; right-click to edit, duplicate or delete
+config-preset-revert = Revert
+config-preset-set = Set to the values shown
+# What those who use the component can pick.
+config-offer = Users pick
+config-offer-tooltip = What others choose from when they use this in an assembly, a drawing or a render
+config-offer-both = Presets or their own values
+config-offer-presets = Presets only
+config-offer-values = Their own values only
+config-own-presets = Users can save their own presets
+config-preview = Preview
+config-preview-tooltip = See the form others get when they use this
+config-preview-note = What others see when they use this. Try it: nothing here changes the design.
+# Configure ▸ Expose as input ▸ a field: an input others can set.
+config-expose = Expose as input
+# An input's Properties dialog.
+config-input-title = Properties of { $name }
+config-input-description-hint = What it is for, shown to those who set it
+config-input-unit = Unit
+config-input-unit-hint = Shown after the number, such as cc
+config-input-whole = Whole numbers only
+config-input-default = Default
+config-input-min = Minimum
+config-input-max = Maximum
+config-input-none = None
+config-input-allowed = Allowed values
+config-input-allowed-hint = Any; or a list: 10; 20; 40
+config-input-gone = The input was deleted
+# The value shown didn't fit the limits just set.
+config-input-moved = { $name } now shows { $value }, the nearest value its limits allow
+config-access = Who can set it
+config-access-public = Everyone
+config-access-document = This document
+config-access-read-only = Read only
+config-access-private = Private
+config-access-public-hint = Shown and set wherever this is used.
+config-access-document-hint = Set within this document, not from others.
+config-access-read-only-hint = Others see its value, which comes from the preset or the default.
+config-access-private-hint = Others don't see it. Presets can still set it.
 
 # A mate's node: its offset's fields.
 node-view-offset-x = X offset

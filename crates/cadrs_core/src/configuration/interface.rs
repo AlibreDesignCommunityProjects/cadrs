@@ -199,9 +199,13 @@ impl Configuration {
         self.offer != Offer::PresetsOnly && input.access.settable()
     }
 
-    /// What a new use of it starts from: the default preset, else the inputs' defaults.
+    /// What a new use of it starts from: the default preset, else the inputs' defaults (the
+    /// first preset where only presets are offered).
     pub fn starting(&self) -> Choice {
-        match self.default_preset.and_then(|id| self.preset(id)) {
+        let first = (self.offer == Offer::PresetsOnly)
+            .then(|| self.presets.first())
+            .flatten();
+        match self.default_preset.and_then(|id| self.preset(id)).or(first) {
             Some(p) => Choice {
                 values: self.complete(&p.values),
                 preset: (self.offer != Offer::ValuesOnly).then_some(ChosenPreset {
@@ -814,6 +818,19 @@ impl Command for ExposeParameter {
         }
         .apply(doc)
     }
+}
+
+/// Whether [`ExposeParameter`] takes `target`: a plain value, not configured already.
+pub fn exposable(el: &Element, target: &ParamTarget, units: &Units) -> bool {
+    let features = el.features();
+    let Some(q) = target.quantity(features) else {
+        return false;
+    };
+    el.configuration.param(target).is_none()
+        && matches!(
+            super::current(target, features, &[], &[]),
+            Some(CellValue::Expr(e)) if units.eval(&e, q).is_ok()
+        )
 }
 
 /// A name for the input [`ExposeParameter`] makes of `target`.

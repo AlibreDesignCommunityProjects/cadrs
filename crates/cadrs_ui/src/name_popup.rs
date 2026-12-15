@@ -63,6 +63,7 @@ pub struct NamePopup {
     value: String,
     at: Vec2,
     description: Option<String>,
+    description_value: String,
     above: bool,
 }
 
@@ -75,6 +76,7 @@ impl NamePopup {
             value: String::new(),
             at,
             description: None,
+            description_value: String::new(),
             above: false,
         }
     }
@@ -82,6 +84,12 @@ impl NamePopup {
     /// A second, optional field under the name, with this placeholder.
     pub fn description(mut self, placeholder: impl Into<String>) -> Self {
         self.description = Some(placeholder.into());
+        self
+    }
+
+    /// What the second field starts with.
+    pub fn description_value(mut self, v: impl Into<String>) -> Self {
+        self.description_value = v.into();
         self
     }
 
@@ -205,6 +213,7 @@ impl NamePopup {
                 p.spawn(
                     TextInput::new(format!("{name}-description"))
                         .placeholder(placeholder.clone())
+                        .value(self.description_value.clone())
                         .height(24.0)
                         .width(Val::Percent(100.0))
                         .build(&t),

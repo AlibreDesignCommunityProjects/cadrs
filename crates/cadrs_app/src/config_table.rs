@@ -72,10 +72,8 @@ pub(crate) enum ConfigRole {
     Value(ConfigInputId),
     /// A Value's allowed value picked from its list (the list's index).
     Pick(ConfigInputId),
-    /// A Value's limits: its minimum, maximum and allowed values (empty: none).
-    Min(ConfigInputId),
-    Max(ConfigInputId),
-    Allowed(ConfigInputId),
+    /// A Value typed in a configuration form ([`crate::config_form`]), not a table.
+    Form(Entity, ConfigInputId),
     /// A configuration's heading (its index): clicked, shown; double-clicked, renamed.
     Show(ConfigInputId, usize),
     /// [+]: a configuration (a List's) added, a copy of the last.
@@ -194,7 +192,7 @@ fn kind_label(k: cfg::ColumnKind) -> String {
     })
 }
 
-fn kind_key(k: cfg::ValueKind) -> &'static str {
+pub(crate) fn kind_key(k: cfg::ValueKind) -> &'static str {
     match k {
         cfg::ValueKind::Length => "node-view-kind-length",
         cfg::ValueKind::Angle => "node-view-kind-angle",
@@ -355,7 +353,7 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                                 let mut pick =
                                     Select::new(format!("{out}-1")).width(Val::Px(cell_w));
                                 for a in &limits.allowed {
-                                    pick = pick.option(show_number(&s.units, *kind, *a), true);
+                                    pick = pick.option(input.show(*a, Some(&s.units)), true);
                                 }
                                 let at = limits
                                     .allowed
@@ -368,7 +366,7 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                                 return;
                             }
                             let mut field = TextInput::new(format!("{out}-1"))
-                                .value(s.units.with_unit(value, kind.quantity()))
+                                .value(input.show(value, Some(&s.units)))
                                 .width(Val::Px(cell_w))
                                 .height(22.0)
                                 .select_all_on_focus();
@@ -630,8 +628,9 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
             }
         });
     });
-    if let InputKind::Value { kind, limits, .. } = &input.kind {
-        spawn_limits(b, t, s, &config, *kind, limits, name_w, cell_w);
+    if is_value {
+        let width = name_w + OUT_TYPE_W + cell_w + 2.0 * OUT_GAP;
+        spawn_notes(b, t, s, &config, width);
     }
     // + Output (not a Value's: it is one), and the input's removal.
     b.spawn(Node {
@@ -665,63 +664,9 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
     });
 }
 
-/// A Value's limits under its row: the minimum and maximum, and the allowed values.
-#[allow(clippy::too_many_arguments)]
-fn spawn_limits(
-    b: &mut ChildSpawner,
-    t: &Theme,
-    s: &TableSpec,
-    config: &str,
-    kind: cfg::ValueKind,
-    limits: &cfg::ValueLimits,
-    name_w: f32,
-    cell_w: f32,
-) {
-    let id = s.input.id;
-    let text = |v: Option<f64>| {
-        v.map(|x| show_number(&s.units, kind, x))
-            .unwrap_or_default()
-    };
-    let field = |name: String, value: String, w: f32| {
-        TextInput::new(name)
-            .value(value)
-            .placeholder(tr("config-limit-none"))
-            .width(Val::Px(w))
-            .height(22.0)
-            .select_all_on_focus()
-            .build(t)
-    };
-    let label = |r: &mut ChildSpawner, key: &str| {
-        r.spawn((
-            t.text(tr(key), t.font_sm, FontWeight::MEDIUM, t.muted_foreground),
-            Node {
-                width: Val::Px(name_w),
-                flex_shrink: 0.0,
-                ..default()
-            },
-        ))
-        .insert(TextLayout::no_wrap());
-    };
-    b.spawn((Name::new(format!("{config}-range")), row()))
-        .with_children(|r| {
-            label(r, "config-limit-range");
-            r.spawn((
-                ConfigRole::Min(id),
-                field(format!("{config}-min"), text(limits.min), OUT_TYPE_W),
-                Tooltip::new(tr("config-limit-min")),
-            ));
-            r.spawn((
-                ConfigRole::Max(id),
-                field(format!("{config}-max"), text(limits.max), cell_w),
-                Tooltip::new(tr("config-limit-max")),
-            ));
-        });
-    let allowed: Vec<String> = limits
-        .allowed
-        .iter()
-        .map(|a| show_number(&s.units, kind, *a))
-        .collect();
-    // What reads it, or how to make something read it.
+/// Under a Value's row: the limits it keeps to, and what reads it (or how to make something
+/// read it).
+fn spawn_notes(b: &mut ChildSpawner, t: &Theme, s: &TableSpec, config: &str, width: f32) {
     let readers: Vec<String> = cfg::readers_of(s.features, &s.input.name)
         .iter()
         .map(|p| p.label(s.features, s.settings, &|_| String::new()))
@@ -731,28 +676,20 @@ fn spawn_limits(
     } else {
         tr_with("config-value-read-by", &[("list", &readers.join(", "))])
     };
-    b.spawn((Name::new(format!("{config}-allowed")), row()))
-        .with_children(|r| {
-            label(r, "config-limit-allowed");
-            r.spawn((
-                ConfigRole::Allowed(id),
-                field(
-                    format!("{config}-allowed-values"),
-                    allowed.join("; "),
-                    OUT_TYPE_W + OUT_GAP + cell_w,
-                ),
-                Tooltip::new(tr("config-limit-allowed-tooltip")),
-            ));
-        });
-    b.spawn((
-        Name::new(format!("{config}-hint")),
-        t.text(hint, t.font_sm, FontWeight::NORMAL, t.muted_foreground),
-        Node {
-            max_width: Val::Px(name_w + OUT_TYPE_W + cell_w + 2.0 * OUT_GAP),
-            margin: UiRect::vertical(Val::Px(2.0)),
-            ..default()
-        },
-    ));
+    let range = crate::config_form::range_text(s.input, &s.units);
+    for (name, text) in [("range", range), ("hint", Some(hint))] {
+        let Some(text) = text else { continue };
+        b.spawn((
+            Name::new(format!("{config}-{name}")),
+            t.text(text, t.font_sm, FontWeight::NORMAL, t.muted_foreground),
+            Node {
+                max_width: Val::Px(width),
+                margin: UiRect::vertical(Val::Px(2.0)),
+                ..default()
+            },
+        ))
+        .insert(TextLayout::default());
+    }
 }
 
 /// Whether a cell's text `b` is the value the choice `a` names ("0.1 m" is "100 mm").
@@ -764,18 +701,6 @@ fn same_value_text(a: &str, b: &str, units: &Units) -> bool {
             (Ok(x), Ok(y)) => (x - y).abs() <= 1e-9 * x.abs().max(1.0),
             _ => false,
         })
-}
-
-/// A Value's value as the table shows it ("12 mm", "30 deg", "2.5").
-pub(crate) fn show_number(units: &Units, kind: cfg::ValueKind, x: f64) -> String {
-    match kind {
-        cfg::ValueKind::Number => {
-            let s = format!("{x:.6}");
-            let s = s.trim_end_matches('0').trim_end_matches('.');
-            if s == "-0" { "0".into() } else { s.to_string() }
-        }
-        k => units.with_unit(x, k.quantity()),
-    }
 }
 
 /// Configuration `k`'s heading: its name (clicked: shown; double-clicked: renamed), a ✓ on the
@@ -1568,10 +1493,13 @@ fn commit_on_blur(
             if frames > 0 {
                 edit.refocus = Some((name, old, frames - 1));
             }
-        } else if focus.get().is_none_or(|e| e == old)
-            && let Some((field, ..)) = q_text.iter().find(|(_, _, n)| n.as_str() == name)
-        {
-            focus.set(field, bevy::input_focus::FocusCause::Navigated);
+        } else if focus.get().is_none_or(|e| e == old) {
+            if let Some((field, ..)) = q_text.iter().find(|(_, _, n)| n.as_str() == name) {
+                focus.set(field, bevy::input_focus::FocusCause::Navigated);
+            } else if frames > 0 {
+                // (A form fills itself a frame later.)
+                edit.refocus = Some((name, old, frames - 1));
+            }
         }
     }
     let now = focus.get();
@@ -1621,9 +1549,7 @@ fn commit_on_blur(
             role @ (ConfigRole::OutputName(..)
             | ConfigRole::Value(_)
             | ConfigRole::Cell(..)
-            | ConfigRole::Min(_)
-            | ConfigRole::Max(_)
-            | ConfigRole::Allowed(_)),
+            | ConfigRole::Form(..)),
         ),
         Some(element),
     ) = (role, element)
@@ -1665,26 +1591,21 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
         }
         // A Value's value (the configuration shown).
         ConfigRole::Value(input) => {
-            let Some(kind) =
-                config_of(world, element).and_then(|(c, _)| match c.input(input)?.kind {
-                    InputKind::Value { kind, .. } => Some(kind),
-                    _ => None,
-                })
+            let units = world.resource::<ActiveDocument>().doc.units;
+            let Some(parsed) = config_of(world, element)
+                .and_then(|(c, _)| c.input(input).map(|i| i.parse(&value, &units)))
             else {
                 return;
             };
-            let units = world.resource::<ActiveDocument>().doc.units;
-            match units.eval(&value, kind.quantity()) {
+            match parsed {
                 Ok(v) => show_value(world, element, input, cfg::InputValue::Number(v)),
                 Err(err) => {
-                    toast(world, err.to_string());
+                    toast(world, err);
                     world.resource_mut::<ActiveDocument>().set_changed();
                 }
             }
         }
-        ConfigRole::Min(input) | ConfigRole::Max(input) | ConfigRole::Allowed(input) => {
-            commit_limits(world, element, &role, input, &value);
-        }
+        ConfigRole::Form(form, input) => crate::config_form::typed(world, form, input, &value),
         // An output's value in a configuration: a property's text as typed (empty: not
         // set), an expression with a bare number taking the unit.
         ConfigRole::Cell(input, j, row) => {
@@ -1726,87 +1647,6 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
     }
 }
 
-/// Sets a Value's minimum, maximum or allowed values from `value` as typed (empty: none; the
-/// allowed values split at `;`, or at `,` where there is no `;`). The default moves into them.
-fn commit_limits(
-    world: &mut World,
-    element: ElementId,
-    role: &ConfigRole,
-    input: ConfigInputId,
-    value: &str,
-) {
-    let Some(kind) = config_of(world, element).and_then(|(c, _)| match c.input(input)?.kind {
-        InputKind::Value { kind, .. } => Some(kind),
-        _ => None,
-    }) else {
-        return;
-    };
-    let units = world.resource::<ActiveDocument>().doc.units;
-    let eval = |t: &str| {
-        units
-            .eval(t.trim(), kind.quantity())
-            .map_err(|e| e.to_string())
-    };
-    let parsed: Result<(Option<f64>, Vec<f64>), String> = match role {
-        ConfigRole::Allowed(_) => {
-            let sep = if value.contains(';') { ';' } else { ',' };
-            value
-                .split(sep)
-                .filter(|p| !p.trim().is_empty())
-                .map(eval)
-                .collect::<Result<Vec<_>, _>>()
-                .map(|v| (None, v))
-        }
-        _ if value.trim().is_empty() => Ok((None, Vec::new())),
-        _ => eval(value).map(|x| (Some(x), Vec::new())),
-    };
-    let (one, list) = match parsed {
-        Ok(x) => x,
-        Err(err) => {
-            toast(world, err);
-            world.resource_mut::<ActiveDocument>().set_changed();
-            return;
-        }
-    };
-    edit_config(world, element, "Edit configuration limits", |c, _| {
-        let Some(InputKind::Value {
-            limits, default, ..
-        }) = c.input_mut(input).map(|i| &mut i.kind)
-        else {
-            return false;
-        };
-        let before = limits.clone();
-        match role {
-            ConfigRole::Min(_) => limits.min = one,
-            ConfigRole::Max(_) => limits.max = one,
-            _ => limits.allowed = list.clone(),
-        }
-        if *limits == before {
-            return false;
-        }
-        *default = into_limits(limits, *default);
-        true
-    });
-    // (Shown again as it was when the edit was refused.)
-    world.resource_mut::<ActiveDocument>().set_changed();
-}
-
-/// `x`, or the nearest value the limits allow.
-fn into_limits(limits: &cfg::ValueLimits, x: f64) -> f64 {
-    let x = match (limits.min, limits.max) {
-        (Some(lo), Some(hi)) if lo <= hi => x.clamp(lo, hi),
-        (Some(lo), _) => x.max(lo),
-        (_, Some(hi)) => x.min(hi),
-        _ => x,
-    };
-    limits
-        .allowed
-        .iter()
-        .copied()
-        .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
-        .unwrap_or(x)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Menus
 
@@ -1814,6 +1654,8 @@ fn into_limits(limits: &cfg::ValueLimits, x: f64) -> f64 {
 /// place), an output's row.
 #[derive(Component, Debug, Clone, Copy)]
 enum TableMenu {
+    /// A node's title (the entity, to rename it in place).
+    Title(ElementId, ConfigInputId, Entity),
     Configuration(ElementId, ConfigInputId, usize, Entity),
     Output(ElementId, ConfigInputId, usize),
 }
@@ -1879,6 +1721,15 @@ fn on_context_menu(ev: On<ContextMenuRequested>, mut commands: Commands) {
                     );
                 (m, TableMenu::Output(element, input, j))
             }
+            ConfigRole::Title(input) => {
+                let m = menu
+                    .item(MenuItem::new("config-table-rename", tr("common-rename")))
+                    .item(
+                        MenuItem::new("config-table-properties", tr("common-properties"))
+                            .icon("properties"),
+                    );
+                (m, TableMenu::Title(element, input, e))
+            }
             _ => return,
         };
         let theme = world.resource::<Theme>().clone();
@@ -1901,6 +1752,14 @@ fn on_menu_action(
     };
     let item = ev.item.clone();
     commands.queue(move |world: &mut World| match (what, item.as_str()) {
+        (TableMenu::Title(_, input, title), "config-table-rename") => {
+            if world.get_entity(title).is_ok() {
+                begin_title_edit(world, title, input);
+            }
+        }
+        (TableMenu::Title(el, input, _), "config-table-properties") => {
+            crate::config_input_dialog::open(world, el, input)
+        }
         (TableMenu::Configuration(el, input, k, _), "config-table-show") => {
             show_configuration(world, el, input, k)
         }

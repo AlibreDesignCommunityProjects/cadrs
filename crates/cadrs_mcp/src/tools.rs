@@ -819,9 +819,14 @@ pub struct InsertInstance {
     pub fixed: bool,
     /// For a configured Part Studio (a part of it, or all of it placed whole): the instance's
     /// configuration, input name → value (a List's row name, a Checkbox's true or false); inputs
-    /// not given take the Part Studio's active values. Omitted: the active configuration.
+    /// not given take the preset's, else what the studio starts from (its default preset, else
+    /// the inputs' defaults). Held to the inputs' limits, access and the studio's offer.
     #[serde(default)]
     pub configuration: Option<BTreeMap<String, serde_json::Value>>,
+    /// A preset of the studio's, by name ("V8"), which the instance then follows; with
+    /// `configuration` too, modified by it.
+    #[serde(default)]
+    pub preset: Option<String>,
 }
 
 /// The points of a sketch, as places to insert instances on.
@@ -865,6 +870,20 @@ pub struct ConfigInputSpec {
     /// equals "10 mm".
     #[serde(default)]
     pub allowed: Vec<serde_json::Value>,
+    /// A Number: whole numbers only (a count). Omitted, as are the next three: as it was.
+    #[serde(default)]
+    pub whole: Option<bool>,
+    /// A Number's unit, for show ("cc").
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// What it is for, shown to those who set it.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Who sets it where the studio is used (an assembly's instance): "public" (anyone, the
+    /// default), "document" (within this document), "read_only" (shown, its value from the
+    /// preset or the default) or "private" (neither shown nor set).
+    #[serde(default)]
+    pub access: Option<String>,
     /// Its configured parameters: the table's columns.
     #[serde(default)]
     pub parameters: Vec<ConfigParamSpec>,
@@ -907,6 +926,31 @@ pub struct SetConfiguration {
     /// set_active_configuration); omitted: as it is (or the defaults).
     #[serde(default)]
     pub active: Option<BTreeMap<String, serde_json::Value>>,
+    /// Named combinations those who use the studio pick from, in order; omitted: as they are.
+    /// Presets keep their identity by name, and instances follow theirs when it changes.
+    #[serde(default)]
+    pub presets: Option<Vec<ConfigPresetSpec>>,
+    /// The preset a new instance starts from, by name ("" for none: the inputs' defaults);
+    /// omitted: as it is.
+    #[serde(default)]
+    pub default_preset: Option<String>,
+    /// What those who use the studio pick: "presets_and_values" (the default), "presets_only"
+    /// or "values_only"; omitted: as it is.
+    #[serde(default)]
+    pub offer: Option<String>,
+    /// Whether they may save presets of their own, in their document; omitted: as it is.
+    #[serde(default)]
+    pub own_presets: Option<bool>,
+}
+
+/// A preset: a named combination of the inputs' values.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ConfigPresetSpec {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Input name → value (as set_active_configuration's); an input not given is its default.
+    pub values: BTreeMap<String, serde_json::Value>,
 }
 
 /// Picks the configuration a Part Studio shows.
@@ -917,7 +961,11 @@ pub struct SetActiveConfiguration {
     pub part_studio: Option<String>,
     /// Input name → value: a List's row name, a Checkbox's
     /// true or false. Inputs not given keep their value.
+    #[serde(default)]
     pub values: BTreeMap<String, serde_json::Value>,
+    /// A preset to show, by name; `values` then change it.
+    #[serde(default)]
+    pub preset: Option<String>,
 }
 
 /// Sets the configuration of assembly instances of a configured Part Studio.
@@ -929,9 +977,14 @@ pub struct SetInstanceConfiguration {
     /// The instances, by name as get_assembly lists them ("Plate <1>") or id.
     pub instances: Vec<String>,
     /// Input name → value (as set_active_configuration's); inputs not given keep the
-    /// instance's value. Null: no configuration of its own (the Part Studio's active one, followed).
+    /// instance's value. Held to the inputs' limits, access and the studio's offer. Null, with no
+    /// preset: no configuration of its own (the Part Studio's active one, followed).
     #[serde(default)]
     pub configuration: Option<BTreeMap<String, serde_json::Value>>,
+    /// A preset by name (the studio's, or one saved in this document), which the instances then
+    /// follow; with `configuration` too, modified by it.
+    #[serde(default)]
+    pub preset: Option<String>,
     /// Inputs that follow the assembly's own configuration instead of holding a value: input
     /// name → an expression of the assembly's variables ("#Table_Y", "#Table_X + 120 mm": a
     /// column's or a Value input's `#name`), evaluated in every configuration of the assembly.

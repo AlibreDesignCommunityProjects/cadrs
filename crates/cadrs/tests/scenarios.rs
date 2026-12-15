@@ -433,6 +433,18 @@ fn scenario_studio_sketch_drag() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configuration_interface() {
+    run_scenario("configuration_interface");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configuration_uses() {
+    run_scenario("configuration_uses");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_studio_insert_configured() {
     run_scenario("studio_insert_configured");
 }

@@ -44,7 +44,7 @@ pub mod interface;
 
 pub use interface::{
     Access, Choice, ChosenPreset, ConfigChange, ConfigureInstances, EditOwnPreset, ExposeParameter,
-    Offer, OwnPreset, OwnPresetEdit, Preset, ShowPreset, exposed_name, own_presets,
+    Offer, OwnPreset, OwnPresetEdit, Preset, ShowPreset, exposable, exposed_name, own_presets,
 };
 
 use std::collections::{BTreeMap, BTreeSet};

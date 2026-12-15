@@ -140,9 +140,9 @@ pub struct InsertSession {
     /// version graph shown.
     pub current: Option<crate::linked::Opened>,
     pub current_graph: bool,
-    /// The configuration chosen for each configured Part Studio (Configurations; the studio's
-    /// active one until another is picked, [`crate::configuration_ui`]).
-    pub configs: Vec<(ElementId, cadrs_core::configuration::ConfigValues)>,
+    /// The configuration chosen for each configured studio (until one is, what its author has
+    /// it start from, [`crate::configuration_ui`]).
+    pub configs: Vec<(ElementId, cadrs_core::configuration::Choice)>,
 }
 
 impl InsertSession {
@@ -1542,6 +1542,10 @@ pub fn accept(world: &mut World) {
 
 /// ✕: removes this dialog's inserts and closes it.
 pub fn cancel(world: &mut World) {
+    crate::config_form::keeping_own_presets(world, take_back);
+}
+
+fn take_back(world: &mut World) {
     let Some(s) = world.get_resource::<InsertSession>().cloned() else {
         return;
     };

@@ -2143,6 +2143,7 @@ fn view_keys(
     q_dialogs: Query<(), With<cadrs_ui::DialogRoot>>,
     dialog: Res<cadrs_ui::DialogOpen>,
     q_menus: Query<(), With<cadrs_ui::menu::MenuDismissLayer>>,
+    esc_taken: Res<cadrs_ui::EscapeTaken>,
     mut ui: ResMut<DrawingUi>,
     mut commands: Commands,
 ) {
@@ -2169,7 +2170,7 @@ fn view_keys(
                     super::view_kind_tools::enter(w);
                 });
             }
-            KeyCode::Escape => {
+            KeyCode::Escape if !esc_taken.0 => {
                 ui.region_drag = None;
                 ui.region_preview = None;
                 ui.tool_points.clear();

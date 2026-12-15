@@ -1463,6 +1463,7 @@ fn insert_keys(
     focus: Res<bevy::input_focus::InputFocus>,
     q_fields: Query<(), With<cadrs_ui::KeyboardField>>,
     dialog: Res<cadrs_ui::DialogOpen>,
+    esc_taken: Res<cadrs_ui::EscapeTaken>,
     mut commands: Commands,
 ) {
     // The keys are a dialog's while one is open over this one (the browser's Import file…,
@@ -1488,7 +1489,7 @@ fn insert_keys(
                     f.autosize_pick = false;
                 }
             }),
-            KeyCode::Escape => commands.queue(cancel),
+            KeyCode::Escape if !esc_taken.0 => commands.queue(cancel),
             _ => {}
         }
     }

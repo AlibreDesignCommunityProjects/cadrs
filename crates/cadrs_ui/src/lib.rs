@@ -232,7 +232,7 @@ pub use toolbar::{
 };
 pub use tooltip::{Tooltip, TooltipFigure, TooltipStyle};
 pub use tree::{TreeItem, TreeRowToggle, TreeRowToggled, TreeToggle, tree_guide};
-pub use value_list::{ValueForget, ValueList, ValueListNode};
+pub use value_list::{EscapeTaken, ValueForget, ValueList, ValueListNode};
 pub use variable_list::{
     ListedVariable, NewVariable, VariableList, VariableListNode, complete_variable, list_key,
     set_variable_text,

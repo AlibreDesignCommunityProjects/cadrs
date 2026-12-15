@@ -555,6 +555,7 @@ fn derived_keys(
     dialog: Res<cadrs_ui::DialogOpen>,
     q_focus: Res<bevy::input_focus::InputFocus>,
     q_fields: Query<(), With<cadrs_ui::KeyboardField>>,
+    esc_taken: Res<cadrs_ui::EscapeTaken>,
     mut commands: Commands,
 ) {
     if session.is_none() {
@@ -572,7 +573,7 @@ fn derived_keys(
         }
         match k.shortcut_code() {
             KeyCode::Enter | KeyCode::NumpadEnter => commands.queue(accept),
-            KeyCode::Escape => commands.queue(cancel),
+            KeyCode::Escape if !esc_taken.0 => commands.queue(cancel),
             _ => {}
         }
     }

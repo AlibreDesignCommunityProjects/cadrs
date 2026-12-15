@@ -714,14 +714,12 @@ pub struct ConfigureInstances {
     pub changes: Vec<ConfigChange>,
 }
 
-impl Command for ConfigureInstances {
-    fn label(&self) -> String {
-        "Change instance configuration".into()
-    }
-    fn scope(&self) -> Scope {
-        Scope::Element(self.assembly)
-    }
-    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+impl ConfigureInstances {
+    /// The configuration each instance gets, or why one can't be changed so.
+    fn chosen(
+        &self,
+        doc: &Document,
+    ) -> Result<Vec<(InstanceId, InstanceConfiguration)>, CommandError> {
         let units = doc.units;
         let a = doc
             .element(self.assembly)
@@ -758,6 +756,32 @@ impl Command for ConfigureInstances {
             }
             set.push((*id, InstanceConfiguration::chosen(studio, choice)));
         }
+        Ok(set)
+    }
+
+    /// Whether it changes an instance, or is refused. (One without a configuration of its own,
+    /// placed before its studio had one, gets it by any change.)
+    pub fn changes(&self, doc: &Document) -> bool {
+        let Ok(set) = self.chosen(doc) else {
+            return true;
+        };
+        let a = doc.element(self.assembly).and_then(|e| e.assembly_model());
+        set.iter().any(|(id, c)| {
+            let now = a.and_then(|a| a.instance(*id)?.configuration.as_ref());
+            now != Some(c)
+        })
+    }
+}
+
+impl Command for ConfigureInstances {
+    fn label(&self) -> String {
+        "Change instance configuration".into()
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.assembly)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let set = self.chosen(doc)?;
         let a = doc
             .element_mut(self.assembly)
             .and_then(|e| e.assembly_model_mut())

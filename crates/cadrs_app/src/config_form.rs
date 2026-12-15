@@ -78,7 +78,7 @@ pub struct ConfigForm {
     pub by_values: bool,
     /// The host takes each change as a step of the document: Ctrl+Z undoes it.
     pub undoes: bool,
-    /// It is for several that differ: what the form shows already still changes some, so the
+    /// It is for several that differ, or for one that has no configuration of its own yet: what the form shows already still changes some, so the
     /// host hears of it too.
     pub mixed: bool,
 }
@@ -782,12 +782,23 @@ fn make(world: &mut World, form: Entity, change: ConfigChange) {
 }
 
 /// Escape in a field of a form: what was typed goes, and the field shows the value again.
-fn on_escape(ev: On<cadrs_ui::TextCancel>, q: Query<&ConfigRole>, mut commands: Commands) {
+/// The dialog around it stays: this Escape is the field's.
+fn on_escape(
+    ev: On<cadrs_ui::TextCancel>,
+    q: Query<&ConfigRole>,
+    mut taken: ResMut<cadrs_ui::EscapeTaken>,
+    mut commands: Commands,
+) {
     let Ok(&ConfigRole::Form(form, input)) = q.get(ev.entity) else {
         return;
     };
+    taken.0 = true;
     commands.queue(move |world: &mut World| {
         config_table::drop_typed(world);
+        // (Left, so the next Escape is the dialog's.)
+        world
+            .resource_mut::<bevy::input_focus::InputFocus>()
+            .clear();
         refill(world, form, Some(input));
     });
 }

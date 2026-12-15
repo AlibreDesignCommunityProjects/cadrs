@@ -791,3 +791,39 @@ fn replacing_a_linked_instance_drops_its_link() {
     assert_eq!(new.link, None);
     assert_eq!(new.configuration.unwrap().studio, d.el);
 }
+
+/// An instance placed before its studio had a configuration has none: any change gives it one,
+/// also to what it shows already. One that has it is changed only by another value.
+#[test]
+fn an_instance_placed_before_gets_a_configuration() {
+    let mut d = Doc::new();
+    let element = d.el;
+    d.run(&EditConfiguration {
+        element,
+        configuration: Configuration::default(),
+        label: "Edit".into(),
+    });
+    let i = d.insert(None);
+    d.run(&ExposeParameter {
+        element,
+        input: ConfigInputId::new(),
+        target: ParamTarget::Field {
+            feature: PLATE,
+            label: "Depth".into(),
+            occurrence: 0,
+        },
+        name: "Thick".into(),
+    });
+    d.edit(|c| limits(c, "Thick", Some(1.0), Some(40.0), false))
+        .unwrap();
+    assert_eq!(d.of(i).configuration, None);
+    for value in [10.0, 20.0] {
+        let cmd = d.change(i, vec![d.set("Thick", value)]);
+        assert!(cmd.changes(&d.d), "{value}");
+        d.run(&cmd);
+        assert_eq!(d.thick(i), value);
+        assert!(!cmd.changes(&d.d), "{value} again");
+    }
+    // Refused: run, so that it says why.
+    assert!(d.change(i, vec![d.set("Thick", 99.0)]).changes(&d.d));
+}

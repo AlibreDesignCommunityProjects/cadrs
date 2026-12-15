@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use bevy::text::FontWeight;
 use cadrs_core::ElementId;
 use cadrs_core::assembly::InstanceId;
-use cadrs_core::configuration::{ConfigChange, ConfigureInstances};
+use cadrs_core::configuration::ConfigureInstances;
 use cadrs_ui::i18n::tr_with;
 use cadrs_ui::prelude::*;
 use cadrs_ui::{FeatureDialog, FeatureDialogAccept, FeatureDialogCancel};
@@ -111,14 +111,13 @@ fn form(
     let doc = &world.resource::<ActiveDocument>().doc;
     let a = doc.element(assembly)?.assembly_model()?;
     let mut f = ConfigForm::new(FORM, &el, choice).undoes();
-    let mut all = instances.iter().filter_map(|i| a.instance(*i));
-    f.mixed = all.next().is_some_and(|first| {
-        all.any(|i| {
-            let choice =
-                |i: &cadrs_core::assembly::Instance| i.configuration.as_ref().map(|c| c.choice());
-            choice(i) != choice(first)
-        })
-    });
+    // (One without a configuration of its own, placed before its studio had one, shows what the
+    // studio shows: setting that gives it one.)
+    let mut all = instances
+        .iter()
+        .filter_map(|i| Some(a.instance(*i)?.configuration.as_ref().map(|c| c.choice())));
+    let first = all.next().flatten();
+    f.mixed = first.is_none() || all.any(|c| c != first);
     f.driven = instances
         .iter()
         .filter_map(|i| a.instance(*i))
@@ -172,39 +171,18 @@ fn on_change(ev: On<ConfigFormChange>, mut commands: Commands) {
     }
     let change = ev.change.clone();
     commands.queue(move |world: &mut World| {
-        if let Some(s) = world.get_resource::<ConfigureSession>().cloned()
-            && changes(world, &s, &change)
-        {
-            crate::configuration_ui::run(
-                world,
-                &ConfigureInstances {
-                    assembly: s.assembly,
-                    instances: s.instances,
-                    changes: vec![change],
-                },
-            );
+        let Some(s) = world.get_resource::<ConfigureSession>().cloned() else {
+            return;
+        };
+        let cmd = ConfigureInstances {
+            assembly: s.assembly,
+            instances: s.instances,
+            changes: vec![change],
+        };
+        if cmd.changes(&world.resource::<ActiveDocument>().doc) {
+            crate::configuration_ui::run(world, &cmd);
         }
     });
-}
-
-/// Whether `change` changes one of the instances, or is refused for one (the command says why).
-fn changes(world: &World, s: &ConfigureSession, change: &ConfigChange) -> bool {
-    let doc = &world.resource::<ActiveDocument>().doc;
-    let Some(a) = doc.element(s.assembly).and_then(|e| e.assembly_model()) else {
-        return false;
-    };
-    s.instances
-        .iter()
-        .filter_map(|i| a.instance(*i)?.configuration.as_ref())
-        .any(|c| {
-            let Some(el) = doc.element(c.studio) else {
-                return false;
-            };
-            let own = cadrs_core::configuration::own_presets(doc, c.studio);
-            let now = c.choice();
-            let new = el.configuration.change(&own, &now, change, &doc.units);
-            new.map_or(true, |x| x != now)
-        })
 }
 
 /// Closes the dialog, keeping what it did as one undo step.

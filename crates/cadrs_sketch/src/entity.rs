@@ -1714,6 +1714,55 @@ mod tests {
         );
     }
 
+    /// #686: a fillet inside an arc's circle, where a line leaves the arc's end across it.
+    #[test]
+    fn fillet_inside_an_arc_where_a_line_leaves_it() {
+        for (far, centre, other) in [
+            (v(4.0, -13.0), v(30.0, -80.0), v(60.0, 0.0)),
+            (v(4.0, -13.0), v(30.0, -80.0), v(-40.0, -40.0)),
+            (v(-3.0, -20.0), v(10.0, -40.0), v(45.0, -20.0)),
+        ] {
+            for arc_starts_at_corner in [false, true] {
+                let mut s = Sketch::new();
+                let p = s.add_point(v(0.0, 0.0));
+                let a = s.add_point(far);
+                let c = s.add_point(centre);
+                // The arc's other end, on its circle.
+                let r = centre.length();
+                let e = s.add_point(centre + (other - centre).normalize() * r);
+                let line = s.curves.insert(Curve {
+                    kind: CurveKind::Line { a, b: p },
+                    construction: false,
+                });
+                let (start, end) = if arc_starts_at_corner { (p, e) } else { (e, p) };
+                let arc = s.curves.insert(Curve {
+                    kind: CurveKind::Arc {
+                        center: c,
+                        start,
+                        end,
+                    },
+                    construction: false,
+                });
+                let before = s.arc_geom(arc).unwrap();
+                let what = format!("{far:?} {centre:?} {other:?} {arc_starts_at_corner}");
+                let f = fillet(&mut s, p, 1.0, None).unwrap_or_else(|e| panic!("{e}: {what}"));
+                crate::solve::solve(&mut s);
+                assert!(crate::solve::conflicts(&s).is_empty(), "{what}");
+                let g = s.arc_geom(f).unwrap();
+                assert!((g.radius - 1.0).abs() < 1e-6, "{} {what}", g.radius);
+                assert!(g.sweep < PI, "{} {what}", g.sweep);
+                let ga = s.arc_geom(arc).unwrap();
+                assert!(
+                    (ga.radius - before.radius).abs() < 1e-6
+                        && ga.center.distance(before.center) < 1e-6,
+                    "{what}"
+                );
+                let (la, lb) = s.curve_ends(line).unwrap();
+                assert!(s.pos(la).distance(far) < 1e-6 || s.pos(lb).distance(far) < 1e-6);
+            }
+        }
+    }
+
     #[test]
     fn fillet_keeps_a_fully_defined_rectangle_defined() {
         let mut s = Sketch::new();

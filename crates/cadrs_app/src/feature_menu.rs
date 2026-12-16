@@ -345,16 +345,18 @@ pub fn toggle_all_planes(world: &mut World) {
     set_all_planes_visible(world, !(defaults || features));
 }
 
-/// Whether a sketch is shown in the view, or a Plane or a curve feature (by its own setting
-/// alone, #66, #634).
+/// Whether a sketch is shown in the view, or a Plane, a curve feature or a Mate connector (by
+/// its own setting alone, #66, #634, #939).
 pub fn sketch_shown(world: &World, id: FeatureId) -> bool {
     let el = world
         .get_resource::<ActiveDocument>()
         .and_then(|d| d.active_element());
     if let Some(el) = el
         && el.feature(id).is_some_and(|f| {
-            matches!(f.kind, cadrs_core::FeatureKind::Plane(_))
-                || crate::plane_display::is_curve(&f.kind)
+            matches!(
+                f.kind,
+                cadrs_core::FeatureKind::Plane(_) | cadrs_core::FeatureKind::MateConnector(_)
+            ) || crate::plane_display::is_curve(&f.kind)
         })
     {
         return el.sketch_visibility(id) != Some(false);

@@ -2056,7 +2056,7 @@ fn view_shortcuts(
     planes: Res<PlanesVisible>,
     inset: Res<DialogInset>,
     mut commands: Commands,
-    (cache, asm_parts, eda_shown, eda2d, in_sketch, over_nodes, sketch_3d): (
+    (cache, asm_parts, eda_shown, eda2d, in_sketch, over_nodes, sketch_3d, typed_box): (
         Res<crate::parts::PartCache>,
         Res<crate::assembly::AssemblyParts>,
         Res<crate::eda_area::EdaShown>,
@@ -2064,8 +2064,12 @@ fn view_shortcuts(
         Option<Res<crate::sketch_tools::SketchSelection>>,
         Option<Res<crate::node_view::PointerOverNodes>>,
         Option<Res<crate::sketch3d_mode::Mode>>,
+        Option<Res<crate::sketch_typed::TypedBox>>,
     ),
 ) {
+    // A shape being drawn takes numbers for its size (`sketch_typed`): the numpad's digits are
+    // those, not views.
+    let sizing = typed_box.is_some_and(|t| t.open.is_some());
     // (A number typed for a 3D sketch's move is not a view.)
     if kind.is_flat() || eda2d.flat() || sketch_3d.is_some_and(|m| m.typing()) {
         // No 3D views on a sheet or a render; F and Ctrl+S are handled by `crate::drawing`.
@@ -2083,6 +2087,25 @@ fn view_shortcuts(
         // Zoom to selection (issue #97): Alt+F, or the numpad's point (Blender's), framing what
         // is selected and orbiting about it (Shift+F stays Fillet, as Onshape's).
         let code = k.shortcut_code();
+        if sizing
+            && matches!(
+                code,
+                KeyCode::Numpad0
+                    | KeyCode::Numpad1
+                    | KeyCode::Numpad2
+                    | KeyCode::Numpad3
+                    | KeyCode::Numpad4
+                    | KeyCode::Numpad5
+                    | KeyCode::Numpad6
+                    | KeyCode::Numpad7
+                    | KeyCode::Numpad8
+                    | KeyCode::Numpad9
+                    | KeyCode::NumpadDecimal
+                    | KeyCode::NumpadSubtract
+            )
+        {
+            continue;
+        }
         if (alt && !ctrl && !shift && code == KeyCode::KeyF)
             || (!alt && !ctrl && code == KeyCode::NumpadDecimal)
         {

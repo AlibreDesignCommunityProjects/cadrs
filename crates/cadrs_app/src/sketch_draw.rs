@@ -791,9 +791,11 @@ fn draw_sketches(
         Res<crate::feature_menu::ShownDimensions>,
         Res<crate::sketch_tools::ExternalSnap>,
     ),
-    (section, plane_highlight): (
+    (section, plane_highlight, typed_box, mut typed_at): (
         Res<crate::section_view::SectionClip>,
         Res<crate::viewport::PlaneHighlight>,
+        Res<crate::sketch_typed::TypedBox>,
+        ResMut<crate::sketch_typed::TypedLabelAt>,
     ),
     (
         mut lines,
@@ -1832,6 +1834,17 @@ fn draw_sketches(
                     &mut out,
                 )
             });
+        }
+        // The value being typed shows in its box (`sketch_typed`) in place of its live label,
+        // where the stage has one label per value.
+        let fields = crate::sketch_typed::fields(draw.state, draw.square);
+        let at = typed_box
+            .open
+            .map(|o| o.field())
+            .filter(|i| *i < fields.len() && out.len() - first_live_label == fields.len())
+            .map(|i| live_label_rect(&out.remove(first_live_label + i)).center());
+        if typed_at.0 != at {
+            typed_at.0 = at;
         }
         // Spline end handles (a dashed line from the end to a handle point), the one being
         // dragged with the spline it makes.

@@ -14,6 +14,7 @@ mod blend_regressions;
 mod blends_past_ball;
 mod boolean_docs;
 mod boolean_regressions;
+mod chamfer_curved_faces;
 mod chamfer_generated;
 mod chamfer_past_fillet;
 mod classify_regressions;

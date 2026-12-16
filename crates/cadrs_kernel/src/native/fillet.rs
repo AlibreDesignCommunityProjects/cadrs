@@ -95,6 +95,10 @@ fn debug(what: impl FnOnce() -> String) {
     }
 }
 
+/// Two strips' balls at the vertex they meet at are taken for one this near each other, of one
+/// and their radius.
+const ONE_BALL: f64 = 1e-5;
+
 /// The work a local fillet may do, in ball solves (each sections the strip once: a few
 /// Newton steps on the two faces), shared by its strips: a fillet that can't be built with that
 /// much is reported, never left running. Counted, not timed, so the same input always gets the
@@ -7561,7 +7565,7 @@ fn plan(
                 // chamfer's radii from the faces' angles at each edge a hair different): `ea`'s
                 // ball, both strips ending in it, where it touches `eb`'s faces too (the same
                 // two, or one of them in place of a face it joins smoothly there).
-                let hair = 1e-5 * (1.0 + ea.r());
+                let hair = ONE_BALL * (1.0 + ea.r());
                 if !near(&ba, &bb)
                     && (ba.c - bb.c).norm() <= hair
                     && (ea.radius_at(ta) - eb.radius_at(tb)).abs() <= hair
@@ -8286,9 +8290,11 @@ fn build_strip(
     // (their sections must be exact); an even one too near one of those gives way.
     let n0 = ((ef.spine_len(lo, hi) / (4.0 * ef.r())).ceil() as usize).clamp(8, 64);
     let mut ts: Vec<f64> = (0..=n0).map(|i| lo + span * i as f64 / n0 as f64).collect();
+    // (A closed strip's last section is its first a turn on: kept as the first is.)
     let is_cover = |t: f64| {
         cover
             .iter()
+            .chain([&hi])
             .any(|c| (c - t).abs() <= tol::REL_FINE * (1.0 + span))
     };
     ts.extend(cover.iter().copied());
@@ -8318,7 +8324,9 @@ fn build_strip(
             if let Some(last) = keep.last_mut()
                 && t - *last < tol::REL_POINT * span
             {
-                if is_cover(t) || kinks.contains(&t) {
+                // (A kink gives way to the strip's end beside it: without that section the strip
+                // stops short there, and a closed one doesn't close.)
+                if is_cover(t) || (kinks.contains(&t) && !is_cover(*last)) {
                     *last = t;
                 }
                 continue;
@@ -13221,25 +13229,62 @@ pub fn chamfer_edges_offsets_along(
     let mut ratios: Vec<Ratio> = Vec::new();
     for (e, along) in edges {
         let [(_, c1), _] = sides(b, *e)?;
-        let turned: Vec<(f64, [f64; 2])> = along
-            .iter()
-            .map(|&(s, k)| (s, if c1 { k } else { [k[1], k[0]] }))
-            .collect();
-        let (Some(first), Some(mid)) = (turned.first(), turned.get(turned.len() / 2)) else {
-            return Err(KernelError::InvalidParameter(
-                "a chamfer with no offsets".into(),
-            ));
-        };
-        let same = turned.iter().all(|(_, k)| {
-            (0..2).all(|i| (k[i] - first.1[i]).abs() <= tol::REL_POINT * (1.0 + first.1[i]))
-        });
-        laws.push((*e, turned.iter().map(|&(s, k)| (s, k[0])).collect()));
-        ratios.push((
-            mid.1[1] / mid.1[0],
-            (!same).then(|| turned.iter().map(|&(s, k)| (s, k[1] / k[0])).collect()),
-        ));
+        let (law, ratio) = offsets_law(along, c1)
+            .ok_or_else(|| KernelError::InvalidParameter("a chamfer with no offsets".into()))?;
+        laws.push((*e, law));
+        ratios.push(ratio);
     }
     local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
+}
+
+/// The radius law and the ratio of a ball whose offsets along an edge are `along`, in
+/// [`super::blend::edge_sides`] order (turned into the strip's where the first face's loop
+/// doesn't run along the edge, `c1`). `None` with no offsets.
+fn offsets_law(along: &[(f64, [f64; 2])], c1: bool) -> Option<(Vec<(f64, f64)>, Ratio)> {
+    let turned: Vec<(f64, [f64; 2])> = along
+        .iter()
+        .map(|&(s, k)| (s, if c1 { k } else { [k[1], k[0]] }))
+        .collect();
+    let (first, mid) = (turned.first()?, turned.get(turned.len() / 2)?);
+    let same = turned.iter().all(|(_, k)| {
+        (0..2).all(|i| (k[i] - first.1[i]).abs() <= tol::REL_POINT * (1.0 + first.1[i]))
+    });
+    Some((
+        turned.iter().map(|&(s, k)| (s, k[0])).collect(),
+        (
+            mid.1[1] / mid.1[0],
+            (!same).then(|| turned.iter().map(|&(s, k)| (s, k[1] / k[0])).collect()),
+        ),
+    ))
+}
+
+/// The offsets from edge e's two faces (as [`chamfer_offsets`]) at stations along it, as
+/// [`chamfer_offsets_angled_along`], of the ball whose contacts each lie `d` from the edge in
+/// a straight line, in the plane square to it ([`straight_contact`]). `None` where a face
+/// doesn't reach that far.
+fn chamfer_offsets_straight(b: &Body, e: usize, d: f64) -> Option<Vec<(f64, [f64; 2])>> {
+    let ed = b.edges.get(e)?;
+    let s = sides(b, e).ok()?;
+    sampled_laws(|frac| {
+        // Just inside the ends (an end's p-curves may stop short of its vertex).
+        let frac = frac.clamp(tol::REL_POINT, 1.0 - tol::REL_POINT);
+        let t = ed.t[0] + (ed.t[1] - ed.t[0]) * frac;
+        let p = ed.point(t);
+        let tan = ed.curve.tangent(t).normalize();
+        let side = |(fi, fwd): (usize, bool)| -> Option<(P3, V3)> {
+            let f = &b.faces[fi];
+            let q = coedge_of(b, fi, e)?.pc.point(t);
+            let at = P2::new(q.x, q.y);
+            let w = (geom::contact(f, at).n.cross(&tan) * if fwd { 1.0 } else { -1.0 })
+                .try_normalize(tol::DEGENERATE)?;
+            let c = geom::straight_contact(f, &p, &tan, &w, d, at)?;
+            // (The ball is a circle in the section's plane, [`chamfer_offsets_angled_at`].)
+            let n = (c.n - tan * tan.dot(&c.n)).try_normalize(tol::ANGULAR_POINT)?;
+            Some((c.p, n))
+        };
+        let (q0, q1) = (side(s[0])?, side(s[1])?);
+        ball_offsets([q0.0, q1.0], [q0.1, q1.1], &p)
+    })
 }
 
 /// The offsets of the ball touching two faces at `q` (their outward normals there `n`): its
@@ -13452,10 +13497,10 @@ pub fn chamfer_edges_measured(
 
 /// Equal-distance chamfers `d` (ChamferMeasure::Offset) on `edges` by local trimming: on a face
 /// curving across a straight edge that it runs along (a cylinder), the contacts `d` round it
-/// ([`chamfer_offsets_along`]); else the ball whose contacts on the faces' tangent planes are
-/// that far, d·tan(θ/2) (exact between faces straight across the edge), following the faces'
-/// angle where it varies ([`chamfer_law`]); a tangent chain one way all along
-/// ([`along_chains`]). `None` where an edge's angle can't be followed.
+/// ([`chamfer_offsets_along`]); else `d` from the edge in a straight line
+/// ([`straight_chains`]); else the ball whose contacts on the faces' tangent planes are that
+/// far, d·tan(θ/2) (exact between faces straight across the edge), following the faces' angle
+/// where it varies ([`chamfer_law`]); a tangent chain one way all along. `None` where an edge's angle can't be followed.
 pub fn chamfer_equal_edges(
     b: &Body,
     input: BodyId,
@@ -13463,15 +13508,20 @@ pub fn chamfer_equal_edges(
     d: f64,
 ) -> Option<Result<(Body, Vec<Vec<FaceSrc>>)>> {
     let along = along_chains(b, edges, |e| chamfer_offsets_along(b, e, [d, d]));
+    let straight = straight_chains(b, edges, d);
     let mut laws = Vec::new();
     let mut ratios = Vec::new();
-    for (&e, along) in edges.iter().zip(along) {
+    for ((&e, along), straight) in edges.iter().zip(along).zip(straight) {
         let [(_, c1), _] = sides(b, e).ok()?;
         if let Some(k) = along {
             // In the strip's face order (the face whose loop runs along the edge first).
             let k = if c1 { k } else { [k[1], k[0]] };
             laws.push((e, vec![(0.0, k[0]), (1.0, k[0])]));
             ratios.push((k[1] / k[0], None));
+        } else if let (Some(k), false) = (straight, straight_across(b, e)) {
+            let (law, ratio) = offsets_law(&k, c1)?;
+            laws.push((e, law));
+            ratios.push(ratio);
         } else {
             let law = match chamfer_radius(b, e, d) {
                 Some(r) => vec![(0.0, r), (1.0, r)],
@@ -13512,30 +13562,75 @@ fn along_chains(
             curved.then(|| round(e)).flatten()
         })
         .collect();
-    let ends = |e: usize| {
-        let ed = &b.edges[e];
-        [0, 1].map(|i| (ed.v[i], ed.curve.tangent(ed.t[i]).normalize()))
+    whole_chains(b, edges, &mut along);
+    along
+}
+
+/// Each edge's chamfer offsets `d` from it in a straight line ([`chamfer_offsets_straight`]),
+/// for the tangent chains whose sections then meet: at every smooth vertex the two edges'
+/// offsets one pair. They aren't where a chain runs from one face onto another of a different
+/// curvature (a flat onto its round): each edge's are of its own faces run on past their ends.
+fn straight_chains(b: &Body, edges: &[usize], d: f64) -> Vec<Option<Vec<(f64, [f64; 2])>>> {
+    let mut straight: Vec<_> = edges
+        .iter()
+        .map(|&e| chamfer_offsets_straight(b, e, d))
+        .collect();
+    let agree = |x: [f64; 2], y: [f64; 2]| {
+        let near = |p: f64, q: f64| (p - q).abs() <= ONE_BALL * (1.0 + p);
+        (near(x[0], y[0]) && near(x[1], y[1])) || (near(x[0], y[1]) && near(x[1], y[0]))
     };
-    let tangent = |e: usize, f: usize| {
-        ends(e).iter().any(|(v, t)| {
-            ends(f)
-                .iter()
-                .any(|(w, u)| v == w && t.angle(u).min(PI - t.angle(u)) < crate::TANGENT_ANGLE)
+    let at_end = |k: &[(f64, [f64; 2])], i: usize| if i == 0 { k[0].1 } else { k[k.len() - 1].1 };
+    let apart: Vec<bool> = (0..edges.len())
+        .map(|i| {
+            (0..edges.len()).filter(|&j| j != i).any(|j| {
+                smooth_ends(b, edges[i], edges[j]).iter().any(|&(x, y)| {
+                    matches!((&straight[i], &straight[j]), (Some(p), Some(q))
+                        if !agree(at_end(p, x), at_end(q, y)))
+                })
+            })
         })
+        .collect();
+    for (k, apart) in straight.iter_mut().zip(apart) {
+        if apart {
+            *k = None;
+        }
+    }
+    whole_chains(b, edges, &mut straight);
+    straight
+}
+
+/// The ends (0 or 1) of edges e and f that meet at a vertex smoothly, as tangent chains are
+/// picked (within [`crate::TANGENT_ANGLE`]).
+fn smooth_ends(b: &Body, e: usize, f: usize) -> Vec<(usize, usize)> {
+    let end = |e: usize, i: usize| {
+        let ed = &b.edges[e];
+        (ed.v[i], ed.curve.tangent(ed.t[i]).normalize())
     };
+    [(0, 0), (0, 1), (1, 0), (1, 1)]
+        .into_iter()
+        .filter(|&(i, j)| {
+            let ((v, t), (w, u)) = (end(e, i), end(f, j));
+            v == w && t.angle(&u).min(PI - t.angle(&u)) < crate::TANGENT_ANGLE
+        })
+        .collect()
+}
+
+/// Takes `of`'s value from every edge of a tangent chain that has an edge without one: a chain
+/// is measured one way all along.
+fn whole_chains<T>(b: &Body, edges: &[usize], of: &mut [Option<T>]) {
     let mut changed = true;
     while changed {
         changed = false;
         for i in 0..edges.len() {
-            if along[i].is_some()
-                && (0..edges.len()).any(|j| along[j].is_none() && tangent(edges[i], edges[j]))
+            if of[i].is_some()
+                && (0..edges.len())
+                    .any(|j| of[j].is_none() && !smooth_ends(b, edges[i], edges[j]).is_empty())
             {
-                along[i] = None;
+                of[i] = None;
                 changed = true;
             }
         }
     }
-    along
 }
 
 /// A face on a periodic surface whose inner loop lies a whole period from its outer loop's

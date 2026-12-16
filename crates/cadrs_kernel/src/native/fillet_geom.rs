@@ -192,6 +192,28 @@ pub fn contact(f: &Face, uv: P2) -> Contact {
     Contact { uv, p, n }
 }
 
+/// The contact of face `f` `d` from its point `p` in a straight line, in the plane through `p`
+/// square to `t`, on the side `w` runs to: Newton on (u, v) from `at`, `p`'s own. `None` where
+/// the face doesn't reach that far in the plane.
+pub fn straight_contact(f: &Face, p: &P3, t: &V3, w: &V3, d: f64, at: P2) -> Option<Contact> {
+    let sc = scale(p, d);
+    let mut uv = foot(f, &(p + w * d), Some(at));
+    for _ in 0..40 {
+        let (q, su, sv) = f.surf.d1(uv.x, uv.y);
+        let r = q - p;
+        let len = r.norm();
+        let to = r / len.max(tol::TINY);
+        let miss = Vector2::new(r.dot(t), len - d);
+        if miss.norm() < SETTLED * sc {
+            return (to.dot(w) > 0.0).then(|| contact(f, uv));
+        }
+        let m = nalgebra::Matrix2::new(su.dot(t), sv.dot(t), su.dot(&to), sv.dot(&to));
+        let dx = m.lu().solve(&(-miss))?;
+        uv = clamp_uv(f, uv + dx * damp((su * dx.x + sv * dx.y).norm(), d));
+    }
+    None
+}
+
 /// The (u, v) of the point of face `f`'s surface nearest `p`, near `hint`.
 pub fn foot(f: &Face, p: &P3, hint: Option<P2>) -> P2 {
     let (u, v) = f.surf.project(p, hint.map(|h| (h.x, h.y)));

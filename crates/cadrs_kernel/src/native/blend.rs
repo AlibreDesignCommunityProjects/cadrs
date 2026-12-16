@@ -1636,10 +1636,11 @@ fn vertex_convex(b: &Body, v: usize) -> bool {
         .all(|(i, _)| edge_convex(b, i) == Some(true))
 }
 
-/// Whether the edge running `out` away from vertex `v` carries on smoothly there into another
-/// edge (not `except`): a blend stopping at `v` then ends square, with no extension along it.
-fn continues_smoothly(b: &Body, v: usize, out: V3, except: &[usize]) -> bool {
-    b.edges.iter().enumerate().any(|(i, o)| {
+/// The edge (not `except`) that the edge running `out` away from vertex `v` carries on smoothly
+/// into there, if any: a blend stopping at `v` then ends square, with no extension along it
+/// (but see [`runs_on_to_wall`]).
+fn continues_smoothly(b: &Body, v: usize, out: V3, except: &[usize]) -> Option<usize> {
+    b.edges.iter().enumerate().position(|(i, o)| {
         if except.contains(&i) || o.degenerate || !o.v.contains(&v) {
             return false;
         }
@@ -1650,6 +1651,14 @@ fn continues_smoothly(b: &Body, v: usize, out: V3, except: &[usize]) -> bool {
         };
         d.norm() > 0.0 && d.normalize().dot(&out) > 1.0 - tol::ANGULAR_POINT
     })
+}
+
+/// Whether the fill of concave edge `e` runs on past its end where the edge carries on into
+/// `into`, a convex one: a face of the fill ends at the vertex there, at a wall, and the fill
+/// ends on the wall, which only stands square to the edge where it isn't drafted. Its tool is
+/// run on and cut at the wall ([`end_cut`]), else square as before.
+fn runs_on_to_wall(b: &Body, e: usize, into: usize) -> bool {
+    edge_convex(b, e) == Some(false) && edge_convex(b, into) == Some(true)
 }
 
 /// Where to cut a blend tool's extension past the end of its edge (or chain) at vertex `v`,
@@ -1681,10 +1690,32 @@ fn end_cut(b: &Body, v: usize, out: V3, sides: &[usize], convex: bool) -> Option
         }
     }
     if convex {
-        plane
-    } else {
-        Some(plane.unwrap_or((p, out)))
+        return plane;
     }
+    // A side of the fill that runs on into a round across a smooth edge ending at the vertex
+    // (the other side's face ends at the round, in a cusp): the fill ends where that edge does,
+    // at the plane through it square to the side. That is the plane square to the fill's own
+    // edge only where the two edges are square.
+    let cusp = || {
+        b.edges.iter().enumerate().find_map(|(i, x)| {
+            if x.degenerate || !x.v.contains(&v) || !smooth_edge(b, i) {
+                return None;
+            }
+            let fi = edge_sides(b, i)
+                .ok()?
+                .iter()
+                .map(|s| s.0)
+                .find(|f| sides.contains(f))?;
+            let Surface::Plane { f: fr } = &b.faces[fi].surf else {
+                return None;
+            };
+            let t = x.curve.tangent(if x.v[0] == v { x.t[0] } else { x.t[1] });
+            let n = t.cross(&fr.x.cross(&fr.y)).try_normalize(tol::ROUNDOFF)?;
+            let n = if n.dot(&out) < 0.0 { -n } else { n };
+            (n.dot(&out) > std::f64::consts::FRAC_1_SQRT_2).then_some((p, n))
+        })
+    };
+    Some(plane.or_else(cusp).unwrap_or((p, out)))
 }
 
 /// The tool with its extension past vertex `v` cut at the end face there (see [`end_cut`]). A
@@ -1807,6 +1838,66 @@ fn tangent_walls(b: &Body, e: usize, end: usize, sides: &[usize]) -> Vec<(P3, V3
             .then_some((p, n))
         })
         .collect()
+}
+
+/// The tool less the wedge past both planes through `o` (on their common line) with normals
+/// `n1` and `n2`: what lies on the normals' side of both.
+fn cut_wedge(
+    tool: &Body,
+    src: &[Vec<FaceSrc>],
+    o: P3,
+    n1: V3,
+    n2: V3,
+) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
+    let bb = tool.bbox();
+    let size = bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0;
+    let Some(d) = n1.cross(&n2).try_normalize(tol::ANGULAR) else {
+        return Ok((tool.clone(), src.to_vec()));
+    };
+    // Along each plane, square to the line, into the other's side.
+    let along = |n: &V3, other: &V3| {
+        let t = d.cross(n).normalize();
+        if t.dot(other) < 0.0 { -t } else { t }
+    };
+    let (t1, t2) = (along(&n1, &n2), along(&n2, &n1));
+    let plane = Plane {
+        origin: o,
+        x_dir: nalgebra::Unit::new_normalize(t1),
+        normal: nalgebra::Unit::new_normalize(d),
+    };
+    let y = d.cross(&t1);
+    let to2 = |v: V3| nalgebra::Point2::new(v.dot(&t1), v.dot(&y));
+    let mut pts = [
+        to2(V3::zeros()),
+        to2(t1 * size),
+        to2((t1 + t2) * size),
+        to2(t2 * size),
+    ];
+    // Counter-clockwise, as a region's outer loop is.
+    let area: f64 = (0..4)
+        .map(|i| pts[i].x * pts[(i + 1) % 4].y - pts[(i + 1) % 4].x * pts[i].y)
+        .sum();
+    if area < 0.0 {
+        pts.reverse();
+    }
+    let region = Region {
+        outer: Loop {
+            curves: (0..4)
+                .map(|i| Curve2::Line {
+                    a: pts[i],
+                    b: pts[(i + 1) % 4],
+                    source: None,
+                })
+                .collect(),
+        },
+        holes: vec![],
+        source: None,
+    };
+    let regions = super::profile::regions(&Profile::new(plane, vec![region]))?;
+    let mf = super::profile::merge_regions(&regions)?;
+    let kind = Prism { plane, dir: d };
+    let wedge = sweep::sweep(&plane, &mf, &kind, -size, size, false)?.body;
+    cut_tool(tool, src, &wedge)
 }
 
 fn trim_tool(tool: &Body, src: &[Vec<FaceSrc>], o: P3, n: V3) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
@@ -2119,9 +2210,13 @@ fn blend_once(
         let open = start_v != end_v;
         // Ends running on smoothly into edges left as they are stop square, unextended; a
         // closed chain (smooth all round) has no ends: its tool closes on itself.
+        let square = |ce: (usize, bool), v: usize, at_start: bool| {
+            continues_smoothly(&b, v, away(ce, at_start), &in_this)
+                .is_some_and(|o| !runs_on_to_wall(&b, ce.0, o))
+        };
         let extend = (
-            open && !continues_smoothly(&b, start_v, away(first, true), &in_this),
-            open && !continues_smoothly(&b, end_v, away(last, false), &in_this),
+            open && !square(first, start_v, true),
+            open && !square(last, end_v, false),
         );
         let tool = chain_tool(&b, body, chain, kind.as_ref(), *swap, (0.0, 1.0), extend)?;
         // A tool that didn't close into a solid has no inside to take away (its boolean only
@@ -2233,13 +2328,18 @@ fn blend_once(
             plans.push((end, *v, others));
         }
         // An end where the edge runs on smoothly into an edge left as it is: the blend stops
-        // square there.
+        // square there, or at the wall a fill's face ends at.
+        let mut to_wall = [false; 2];
         for (end, v) in ed.v.iter().enumerate() {
             // (Blended neighbours are mitred instead.)
             let mut except = at_vertex.get(v).cloned().unwrap_or_default();
             except.push(e);
-            if !ed.closed() && continues_smoothly(&b, *v, tangent_at(end), &except) {
-                if end == 0 {
+            if !ed.closed()
+                && let Some(o) = continues_smoothly(&b, *v, tangent_at(end), &except)
+            {
+                if runs_on_to_wall(&b, e, o) {
+                    to_wall[end] = true;
+                } else if end == 0 {
                     extend.0 = false;
                 } else {
                     extend.1 = false;
@@ -2312,6 +2412,8 @@ fn blend_once(
             }
         }
         let (mut tb, mut ts) = (tool.body, tool.src);
+        // The edges its tool is mitred with.
+        let mut mitred: Vec<usize> = Vec::new();
         for (end, v, others) in plans {
             let p = b.verts[v].p;
             let out = tangent_at(end);
@@ -2355,9 +2457,68 @@ fn blend_once(
                     {
                         continue;
                     }
-                    let (nb, ns) = trim_tool(&tb, &ts, p, n.normalize())?;
+                    // Fills of one radius sharing a face cross in the plane through the centre
+                    // of the ball touching their three faces, where their axes meet. That is the
+                    // plane through the vertex only where the corner is the same either side of
+                    // it: beside a drafted wall it lies off the vertex, and the tools trimmed at
+                    // the vertex's left a step between the rounds.
+                    let n = n.normalize();
+                    let radius = |x: usize| {
+                        edges
+                            .iter()
+                            .find(|(id, _, _)| id.0 as usize == x)
+                            .and_then(|(_, k, _)| match k(PI / 2.0) {
+                                SectionKind::Circle { r } => Some(r),
+                                _ => None,
+                            })
+                    };
+                    let crossing = || {
+                        let (r, ro) = (radius(e)?, radius(others[0])?);
+                        let (m, o) = (flat_sides(e)?, flat_sides(others[0])?);
+                        let ms = [m[0].0, m[1].0];
+                        if tool.convex || (r - ro).abs() > tol::REL_POINT * r {
+                            return None;
+                        }
+                        let c = mitre_centre(&b, v, ms, [o[0].0, o[1].0], r)?;
+                        // The other's own side: its plane, the way into it from the other's
+                        // edge and how far along it the other's round reaches.
+                        let own = o.iter().position(|x| !ms.contains(&x.0))?;
+                        let mid = b.edges[others[0]].mid_t();
+                        let (no, wo) = face_dirs(&b, o[own].0, others[0], o[own].1, mid);
+                        let ww = face_dirs(&b, o[1 - own].0, others[0], o[1 - own].1, mid).1;
+                        let theta = wo.dot(&ww).clamp(-1.0, 1.0).acos();
+                        ((c - p).dot(&n).abs() > tol::REL_POINT * (1.0 + r)).then_some((
+                            c,
+                            no,
+                            wo,
+                            r / (theta / 2.0).tan(),
+                        ))
+                    };
+                    if let Some((c, no, wo, reach)) = crossing() {
+                        // Off the vertex, that plane ends only the tool's run-on past the other
+                        // fill's own side (the side's plane: below it this fill lies on its own
+                        // faces), and the run-on goes no further along that side than the other
+                        // fill's round, which it meets.
+                        let u = n - no * n.dot(&no);
+                        if u.norm() > tol::ANGULAR {
+                            let on_both = p + u * ((c - p).dot(&n) / n.dot(&u));
+                            (tb, ts) = cut_wedge(&tb, &ts, on_both, no, n)?;
+                            let (far, near) = (p + wo * reach, tol::REL_POINT * (1.0 + reach));
+                            if tb
+                                .verts
+                                .iter()
+                                .any(|q| (q.p - p).dot(&no) > near && (q.p - far).dot(&wo) > near)
+                            {
+                                (tb, ts) = cut_wedge(&tb, &ts, far, no, wo)?;
+                            }
+                            mitred.push(others[0]);
+                            continue;
+                        }
+                    }
+                    let (nb, ns) = trim_tool(&tb, &ts, p, n)?;
                     tb = nb;
                     ts = ns;
+                    mitred.push(others[0]);
                 }
                 2 if corners && matches!(ed.curve, Curve::Line { .. }) => {
                     // Three fillets: stop square to the edge at the ball centre.
@@ -2444,7 +2605,7 @@ fn blend_once(
                     .filter(|&&o| o != e && edge_convex(&b, o) == mine)
                     .count()
             });
-            if others > 0 {
+            if others > 0 && !to_wall[end] {
                 continue;
             }
             // A cut ending where a fill runs (a chamfered top edge over a filled inside corner):
@@ -2470,8 +2631,40 @@ fn blend_once(
         for (o, n) in walls {
             (tb, ts) = trim_tool(&tb, &ts, o, n)?;
         }
-        // (Planes first: [`cut_beyond`] passes over one the tool, cut by planes alone, is within.)
+        // A side of a fill it is mitred with is no face beyond: the strip leaves its own side
+        // for it at the vertex (the edge leaning along the side), where the mitre ends it.
         let mut hangs = hangs;
+        hangs.retain(|h| match h {
+            Beyond::Face { face, .. } => !mitred
+                .iter()
+                .filter_map(|&o| edge_sides(&b, o).ok())
+                .any(|o| o.iter().any(|x| x.0 == *face)),
+            Beyond::Chain { .. } => true,
+        });
+        // And what the other fill hangs over past the side the two share cuts this one's run-on
+        // to the mitre too, the way the other hangs over it: the side ends there under both.
+        let mut shared_beyond: Vec<(usize, V3)> = Vec::new();
+        if !tool.convex
+            && let SectionKind::Circle { r } = kind(PI / 2.0)
+        {
+            for &o in &mitred {
+                let Ok(os) = edge_sides(&b, o) else { continue };
+                for h in faces_beyond(&b, o, r).unwrap_or_default() {
+                    let Beyond::Face { side, face } = h else {
+                        continue;
+                    };
+                    let (wall, fwd) = os[side];
+                    let known = hangs
+                        .iter()
+                        .any(|x| matches!(x, Beyond::Face { face: g, .. } if *g == face));
+                    if [s1.0, s2.0].contains(&wall) && ![s1.0, s2.0].contains(&face) && !known {
+                        let into = face_dirs(&b, wall, o, fwd, b.edges[o].mid_t()).1;
+                        shared_beyond.push((face, into));
+                    }
+                }
+            }
+        }
+        // (Planes first: [`cut_beyond`] passes over one the tool, cut by planes alone, is within.)
         hangs.sort_by_key(|h| match h {
             Beyond::Face { face, .. } if matches!(b.faces[*face].surf, Surface::Plane { .. }) => 0,
             Beyond::Face { .. } => 1,
@@ -2489,6 +2682,17 @@ fn blend_once(
                     ..
                 } => cut_chain(&b, &tb, &ts, side.0, &edges, into, width, &samples)?,
             };
+        }
+        for (face, into) in shared_beyond {
+            // (Only a tool that reaches past the face.)
+            let reach = tol::REL_POINT * (1.0 + tb.bbox().diagonal());
+            if tb
+                .verts
+                .iter()
+                .any(|q| out_dist(&b.faces[face], &q.p).0 > reach)
+            {
+                (tb, ts) = cut_beyond(&b, &tb, &ts, face, into)?;
+            }
         }
         let op = if tool.convex {
             cut_volume += super::mass::body_volume(&tb).abs();
@@ -2570,6 +2774,27 @@ pub(crate) fn vertex_index(b: &Body, v: usize) -> usize {
         used[e.v[1]] = true;
     }
     used[..v].iter().filter(|x| **x).count()
+}
+
+/// The centre of the ball of radius `r` in the corner at vertex `v` of the three flat faces of
+/// two fills that share one of them (`m` and `o` each fill's two faces), touching all three
+/// from the air. None unless the faces are three planes.
+fn mitre_centre(b: &Body, v: usize, m: [usize; 2], o: [usize; 2], r: f64) -> Option<P3> {
+    let mut faces: Vec<usize> = m.into_iter().chain(o).collect();
+    faces.sort_unstable();
+    faces.dedup();
+    if faces.len() != 3 {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for &fi in &faces {
+        let f = &b.faces[fi];
+        let Surface::Plane { f: fr } = &f.surf else {
+            return None;
+        };
+        rows.push((fr.x.cross(&fr.y).normalize() * if f.sense { 1.0 } else { -1.0 }).transpose());
+    }
+    Some(b.verts[v].p + nalgebra::Matrix3::from_rows(&rows).try_inverse()? * V3::new(r, r, r))
 }
 
 fn ball_centre(b: &Body, v: usize, r: f64) -> Option<P3> {
@@ -4426,10 +4651,13 @@ fn fillet_together(
         let run_local = || super::fillet::rolling_or_fitted(run_as);
         // Rounds with no face in common meeting at a vertex, of straight edges between flat
         // faces, are left to the blend tool, which builds their corner exactly
-        // ([`super::fillet::APART`]). Where it can't build the rest, the local fillet's
-        // set-back corner there is better than no fillet.
+        // ([`super::fillet::APART`]), as is a fill's end on a wall that leans along its edge
+        // ([`super::fillet::TO_WALL`]). Where it can't build the rest, the local fillet's
+        // set-back corner or square end there is better than no fillet.
         let mut local = super::fillet::leaving_apart(run_local);
-        if matches!(&local, Err(KernelError::Unsupported(why)) if *why == super::fillet::APART) {
+        if matches!(&local, Err(KernelError::Unsupported(why))
+            if *why == super::fillet::APART || *why == super::fillet::TO_WALL)
+        {
             match tool(k) {
                 Ok(res) => {
                     if !spec.allow_overflow {

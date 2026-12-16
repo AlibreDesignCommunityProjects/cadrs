@@ -34,6 +34,7 @@ mod flush_cut_wall;
 mod fuzz_readers;
 mod helix_through;
 mod issue_reports;
+mod loft_holes;
 mod loft_path;
 mod mass_exact;
 mod measure;

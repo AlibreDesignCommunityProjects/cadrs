@@ -1428,16 +1428,15 @@ impl FilletSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ChamferMeasure {
     /// Along each face from the edge: exact between faces straight across the edge (planes, a
-    /// cylinder's rim) and round a cylinder running along a straight edge. An equal-distance
-    /// chamfer of rims (whole circles between faces turned about their axes: a sphere's or a
-    /// torus's against a plane, a hole's mouth) puts each contact that far from the edge in a
-    /// straight line, exactly, as Parasolid does. Where a face curves
-    /// across the edge otherwise (a cone along its line, a sphere, a torus), and along a tangent
-    /// chain any edge of which is such, the local chamfer puts its contacts where the ball whose
+    /// cylinder's rim) and round a cylinder running along a straight edge. Where a face curves
+    /// across the edge otherwise (a sphere's or a torus's rim, a hole's mouth in a rod, a cone
+    /// along its line), an equal-distance chamfer puts each contact that far from the edge in
+    /// a straight line, in the plane square to it, as Parasolid does. Along a tangent chain
+    /// that runs onto a face of another curvature (from a flat onto its round), and where a
+    /// face doesn't reach that far, the local chamfer puts its contacts where the ball whose
     /// contacts on the faces' tangent planes lie that far touches the faces: off by more the
-    /// more a face curves within the distance (were it used on a cylinder of radius 10 meeting a
-    /// plane at 127°, 1 would land 1.07 along the plane and 1.20 round the cylinder). The
-    /// tool-and-boolean fallback measures round the faces.
+    /// more a face curves within the distance. The tool-and-boolean fallback measures round
+    /// the faces.
     #[default]
     Offset,
     /// Along the faces' tangent planes at the edge, from where they meet. The same as Offset

@@ -78,6 +78,7 @@ mod springrep_step_assemblies;
 mod springrep_sweeps;
 mod springrep_transforms;
 mod ssi_robust;
+mod step_swept_conics;
 mod stress_booleans;
 mod subtract_turned;
 mod surfacing;

@@ -749,6 +749,13 @@ impl<'a> Geo<'a> {
     /// A hyperbola or parabola (unbounded curves) as the exact quadratic arc between two of its
     /// points (an edge's vertices); None for other curves.
     fn conic_arc(&self, id: u64, p0: &P3, p1: &P3) -> R<Option<Curve>> {
+        Ok(self
+            .conic(id)?
+            .and_then(|c| c.arc(c.param(p0), c.param(p1))))
+    }
+
+    /// The hyperbola or parabola curve `id` is; None for other curves.
+    fn conic(&self, id: u64) -> R<Option<Conic>> {
         let mut r = self.rec(id)?;
         // Through SURFACE_CURVE and friends to the 3D curve.
         let mut depth = 0;
@@ -769,59 +776,16 @@ impl<'a> Geo<'a> {
             r = self.rec(self.rf(r.params(), 1)?)?;
         }
         let ps = r.params();
-        type F = Box<dyn Fn(f64) -> V3>;
-        let (t0, t1, w, pt, d1): (f64, f64, f64, F, F) = match r.kind() {
-            "HYPERBOLA" => {
-                // c + a cosh t·x + b sinh t·y
-                let f = self.axis2(self.rf(ps, 1)?)?;
-                let (a, b) = (self.num(ps, 2)? * self.ls, self.num(ps, 3)? * self.ls);
-                let t = |p: &P3| ((p - f.o).dot(&f.y) / b).asinh();
-                let (t0, t1) = (t(p0), t(p1));
-                (
-                    t0.min(t1),
-                    t0.max(t1),
-                    ((t1 - t0) / 2.0).cosh(),
-                    Box::new(move |t: f64| {
-                        f.o.coords + f.x * (a * t.cosh()) + f.y * (b * t.sinh())
-                    }),
-                    Box::new(move |t: f64| f.x * (a * t.sinh()) + f.y * (b * t.cosh())),
-                )
-            }
-            "PARABOLA" => {
-                // c + a(t²·x + 2t·y)
-                let f = self.axis2(self.rf(ps, 1)?)?;
-                let a = self.num(ps, 2)? * self.ls;
-                let t = |p: &P3| (p - f.o).dot(&f.y) / (2.0 * a);
-                let (t0, t1) = (t(p0), t(p1));
-                (
-                    t0.min(t1),
-                    t0.max(t1),
-                    1.0,
-                    Box::new(move |t: f64| f.o.coords + (f.x * (t * t) + f.y * (2.0 * t)) * a),
-                    Box::new(move |t: f64| (f.x * (2.0 * t) + f.y * 2.0) * a),
-                )
-            }
+        let b = match r.kind() {
+            "HYPERBOLA" => Some(self.num(ps, 3)? * self.ls),
+            "PARABOLA" => None,
             _ => return Ok(None),
         };
-        if t1 - t0 < tol::ROUNDOFF_FINE {
-            return Ok(None);
-        }
-        // The middle control point: where the end tangents meet (the weight makes it exact).
-        let (a, b) = (P3::from(pt(t0)), P3::from(pt(t1)));
-        let (da, db) = (d1(t0), d1(t1));
-        let n = da.cross(&db);
-        let m = if n.norm() < tol::EXACT {
-            P3::from((a.coords + b.coords) / 2.0)
-        } else {
-            let s = (b - a).cross(&db).dot(&n) / n.norm_squared();
-            a + da * s
-        };
-        let c = NurbsCurve {
-            degree: 2,
-            knots: vec![t0, t0, t0, t1, t1, t1],
-            cps: vec![hom(&a, 1.0), hom(&m, w), hom(&b, 1.0)],
-        };
-        Ok(Some(Curve::Nurbs(Arc::new(c))))
+        Ok(Some(Conic {
+            f: self.axis2(self.rf(ps, 1)?)?,
+            a: self.num(ps, 2)? * self.ls,
+            b,
+        }))
     }
 
     /// Control points (with weights) from a list of point references.
@@ -1013,11 +977,17 @@ impl<'a> Geo<'a> {
     }
 
     fn surface(&self, id: u64) -> R<Surface> {
-        self.surface_at(id, 0)
+        self.surface_at(id, &[], 0)
     }
 
-    /// [`Self::surface`] `depth` surfaces deep (a trimmed surface's basis).
-    fn surface_at(&self, id: u64, depth: usize) -> R<Surface> {
+    /// [`Self::surface`] under a face whose boundary runs through the points `near`: a swept
+    /// hyperbola or parabola, unbounded, is read as far as they need.
+    fn surface_under(&self, id: u64, near: &[P3]) -> R<Surface> {
+        self.surface_at(id, near, 0)
+    }
+
+    /// [`Self::surface_under`] `depth` surfaces deep (a trimmed surface's basis).
+    fn surface_at(&self, id: u64, near: &[P3], depth: usize) -> R<Surface> {
         if depth > MAX_DEPTH {
             return Err(format!(
                 "#{id}: surfaces nested too deep (a reference cycle?)"
@@ -1058,12 +1028,16 @@ impl<'a> Geo<'a> {
                 rmin: self.num(ps, 3)? * self.ls,
             },
             "SURFACE_OF_REVOLUTION" => {
-                let m = self.curve(self.rf(ps, 1)?)?;
                 let ax = self.rec(self.rf(ps, 2)?)?;
                 let o = self.point(self.rf(ax.params(), 1)?)?;
                 let z = match ax.params().get(2) {
                     Some(Param::Ref(d)) => self.direction(*d)?,
                     _ => V3::z(),
+                };
+                let cid = self.rf(ps, 1)?;
+                let m = match self.conic(cid)?.and_then(|c| c.turned_past(&o, &z, near)) {
+                    Some(arc) => arc,
+                    None => self.curve(cid)?,
                 };
                 // x towards the meridian (its middle, off the axis).
                 let mid = match m.nurbs_range() {
@@ -1078,10 +1052,14 @@ impl<'a> Geo<'a> {
                 }
             }
             "SURFACE_OF_LINEAR_EXTRUSION" => {
-                let c = self.curve(self.rf(ps, 1)?)?;
                 let v = self.rec(self.rf(ps, 2)?)?;
                 let d =
                     self.direction(self.rf(v.params(), 1)?)? * self.num(v.params(), 2)? * self.ls;
+                let cid = self.rf(ps, 1)?;
+                let c = match self.conic(cid)?.and_then(|c| c.extruded_past(&d, near)) {
+                    Some(arc) => arc,
+                    None => self.curve(cid)?,
+                };
                 Surface::Extrusion { c, d }
             }
             "B_SPLINE_SURFACE_WITH_KNOTS"
@@ -1089,12 +1067,12 @@ impl<'a> Geo<'a> {
             | "UNIFORM_SURFACE"
             | "QUASI_UNIFORM_SURFACE" => Surface::Nurbs(Arc::new(self.bspline_surface(r)?)),
             "RECTANGULAR_TRIMMED_SURFACE" | "CURVE_BOUNDED_SURFACE" => {
-                self.surface_at(self.rf(ps, 1)?, depth + 1)?
+                self.surface_at(self.rf(ps, 1)?, near, depth + 1)?
             }
             // The basis moved along its own normal (the file's `self_intersect` flag says
             // nothing the offset doesn't).
             "OFFSET_SURFACE" => {
-                let basis = self.surface_at(self.rf(ps, 1)?, depth + 1)?;
+                let basis = self.surface_at(self.rf(ps, 1)?, &[], depth + 1)?;
                 let d = self.num(ps, 2)? * self.ls;
                 super::offset::sharp::offset_surface(&basis, true, d)
                     .ok_or_else(|| format!("#{id}: an offset surface past its basis's curvature"))?
@@ -1102,6 +1080,179 @@ impl<'a> Geo<'a> {
             k => return Err(format!("#{id}: unsupported surface {k}")),
         })
     }
+}
+
+/// A hyperbola, c + a cosh t·x + b sinh t·y, or (no `b`) a parabola, c + a(t²·x + 2t·y).
+struct Conic {
+    f: Frame,
+    a: f64,
+    b: Option<f64>,
+}
+
+impl Conic {
+    /// The parameter of a point on it (of any point: of the one as far along y).
+    fn param(&self, p: &P3) -> f64 {
+        let y = (p - self.f.o).dot(&self.f.y);
+        match self.b {
+            Some(b) => (y / b).asinh(),
+            None => y / (2.0 * self.a),
+        }
+    }
+
+    fn point(&self, t: f64) -> P3 {
+        let (x, y) = match self.b {
+            Some(b) => (self.a * t.cosh(), b * t.sinh()),
+            None => (self.a * t * t, self.a * 2.0 * t),
+        };
+        self.f.o + self.f.x * x + self.f.y * y
+    }
+
+    fn d1(&self, t: f64) -> V3 {
+        let (x, y) = match self.b {
+            Some(b) => (self.a * t.sinh(), b * t.cosh()),
+            None => (self.a * 2.0 * t, self.a * 2.0),
+        };
+        self.f.x * x + self.f.y * y
+    }
+
+    /// The arc between two parameters as an exact quadratic; None where they are one.
+    fn arc(&self, t0: f64, t1: f64) -> Option<Curve> {
+        let (t0, t1) = (t0.min(t1), t0.max(t1));
+        // (A NaN, of a corrupt file's numbers, too.)
+        if !(t1 - t0 >= tol::ROUNDOFF_FINE) {
+            return None;
+        }
+        // The middle control point: where the end tangents meet (the weight makes it exact).
+        let w = self.b.map_or(1.0, |_| ((t1 - t0) / 2.0).cosh());
+        let (a, b) = (self.point(t0), self.point(t1));
+        let (da, db) = (self.d1(t0), self.d1(t1));
+        let n = da.cross(&db);
+        let m = if n.norm() < tol::EXACT {
+            P3::from((a.coords + b.coords) / 2.0)
+        } else {
+            let s = (b - a).cross(&db).dot(&n) / n.norm_squared();
+            a + da * s
+        };
+        Some(Curve::Nurbs(Arc::new(NurbsCurve {
+            degree: 2,
+            knots: vec![t0, t0, t0, t1, t1, t1],
+            cps: vec![hom(&a, 1.0), hom(&m, w), hom(&b, 1.0)],
+        })))
+    }
+
+    /// The arc whose extrusion along `d` reaches `near`, points on it: each moved along `d`
+    /// into the curve's plane. None where `d` lies in that plane.
+    fn extruded_past(&self, d: &V3, near: &[P3]) -> Option<Curve> {
+        let dz = d.dot(&self.f.z);
+        if dz.abs() < tol::ANGULAR * d.norm() {
+            return None;
+        }
+        self.arc_past(
+            near.iter()
+                .map(|p| self.param(&(p - d * ((p - self.f.o).dot(&self.f.z) / dz)))),
+            [None, None],
+        )
+    }
+
+    /// The arc whose turning about the axis through `o` along the unit `z` reaches `near`,
+    /// points on it: each turned into the curve's plane. Ends on the axis where the curve
+    /// crosses it (a paraboloid's pole): run on past there, it would cover the surface twice.
+    /// None where the axis isn't in the curve's plane.
+    fn turned_past(&self, o: &P3, z: &V3, near: &[P3]) -> Option<Curve> {
+        if z.dot(&self.f.z).abs() > tol::ANGULAR
+            || (o - self.f.o).dot(&self.f.z).abs() > tol::CONFUSION
+        {
+            return None;
+        }
+        let out = z.cross(&self.f.z);
+        // Each point turned to either side of the axis: the curve runs on one, or (its own axis
+        // the one turned about) alike on both.
+        let side = |s: f64| -> (f64, Vec<f64>) {
+            let mut off = 0.0f64;
+            let ts = near
+                .iter()
+                .map(|p| {
+                    let h = (p - o).dot(z);
+                    let q = o + z * h + out * (s * (p - o - z * h).norm());
+                    let t = self.param(&q);
+                    off = off.max((self.point(t) - q).norm());
+                    t
+                })
+                .collect();
+            (off, ts)
+        };
+        let (one, other) = (side(1.0), side(-1.0));
+        // (Alike on both: the half its parameter runs away from the axis on, so that the
+        // surface's normal is as the file's sense takes it.)
+        let sum = |x: &(f64, Vec<f64>)| x.1.iter().sum::<f64>();
+        let first = if (one.0 - other.0).abs() <= tol::CONFUSION {
+            sum(&one) >= sum(&other)
+        } else {
+            one.0 < other.0
+        };
+        let ts = if first { one.1 } else { other.1 };
+        let (lo, hi) = range_of(ts.iter().copied())?;
+        let mid = 0.5 * (lo + hi);
+        let mut ends = [None, None];
+        for t in self.crossings(o, &out) {
+            if t <= mid {
+                ends[0] = Some(ends[0].map_or(t, |x: f64| x.max(t)));
+            } else {
+                ends[1] = Some(ends[1].map_or(t, |x: f64| x.min(t)));
+            }
+        }
+        self.arc_past(ts.into_iter(), ends)
+    }
+
+    /// The parameters where it crosses the line in its plane through `o` square to `out`.
+    fn crossings(&self, o: &P3, out: &V3) -> Vec<f64> {
+        let c = (self.f.o - o).dot(out);
+        let (x, y) = (self.a * self.f.x.dot(out), self.f.y.dot(out));
+        // A quadratic q₂s² + q₁s + q₀ = 0 in s = t, or in s = eᵗ.
+        let (q2, q1, q0) = match self.b {
+            Some(b) => (0.5 * (x + b * y), c, 0.5 * (x - b * y)),
+            None => (x, 2.0 * self.a * y, c),
+        };
+        let size = q2.abs().max(q1.abs()).max(q0.abs());
+        let roots = if q2.abs() <= tol::ROUNDOFF * size {
+            vec![-q0 / q1]
+        } else {
+            // (A crossing at a touch: its discriminant nothing but rounding.)
+            let disc = q1 * q1 - 4.0 * q2 * q0;
+            if disc < -tol::ROUNDOFF * size * size {
+                return Vec::new();
+            }
+            let r = disc.max(0.0).sqrt();
+            vec![(-q1 - r) / (2.0 * q2), (-q1 + r) / (2.0 * q2)]
+        };
+        roots
+            .into_iter()
+            .map(|s| if self.b.is_some() { s.ln() } else { s })
+            .filter(|t| t.is_finite())
+            .collect()
+    }
+
+    /// The arc over the parameters `ts` and an eighth of their range past each end (the points
+    /// are samples: the face may reach a little past them), or to that end's `stop`.
+    fn arc_past(&self, ts: impl Iterator<Item = f64>, stop: [Option<f64>; 2]) -> Option<Curve> {
+        let (lo, hi) = range_of(ts)?;
+        let (lo, hi) = (
+            stop[0].map_or(lo, |t| t.min(lo)),
+            stop[1].map_or(hi, |t| t.max(hi)),
+        );
+        let more = 0.125 * (hi - lo);
+        self.arc(
+            stop[0].map_or(lo - more, |t| t),
+            stop[1].map_or(hi + more, |t| t),
+        )
+    }
+}
+
+/// The least and greatest of `ts`.
+fn range_of(ts: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
+    ts.fold(None, |r: Option<(f64, f64)>, t| {
+        Some(r.map_or((t, t), |(lo, hi)| (lo.min(t), hi.max(t))))
+    })
 }
 
 /// A piece of a wire read from a file: a curve from `a` to `b` (along it), or all of a closed
@@ -1506,21 +1657,6 @@ impl<'a> TopoReader<'a> {
                 Ok(f)
             }
             "ADVANCED_FACE" | "FACE_SURFACE" | "FACE" => {
-                let surf = match r.kind() {
-                    "FACE" => None,
-                    _ => Some(self.g.surface(self.g.rf(ps, 2)?)),
-                };
-                let surf = match surf {
-                    Some(Ok(s)) => s,
-                    Some(Err(e)) => {
-                        self.errors.push(e);
-                        return Ok(None);
-                    }
-                    None => {
-                        self.errors.push(format!("#{id}: a face without a surface"));
-                        return Ok(None);
-                    }
-                };
                 let same = ps.get(3).and_then(|p| p.as_bool()).unwrap_or(true);
                 let mut loops = Vec::new();
                 let mut outer_first = None;
@@ -1579,6 +1715,30 @@ impl<'a> TopoReader<'a> {
                     let l = loops.remove(i);
                     loops.insert(0, l);
                 }
+                // Points along its boundary: how far an unbounded surface must be read.
+                let near: Vec<P3> = loops
+                    .iter()
+                    .flatten()
+                    .flat_map(|&(e, _): &(usize, bool)| {
+                        let e = &self.xb.body.edges[e];
+                        (0..=32).map(|i| e.point(e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 32.0))
+                    })
+                    .collect();
+                let surf = match r.kind() {
+                    "FACE" => None,
+                    _ => Some(self.g.surface_under(self.g.rf(ps, 2)?, &near)),
+                };
+                let surf = match surf {
+                    Some(Ok(s)) => s,
+                    Some(Err(e)) => {
+                        self.errors.push(e);
+                        return Ok(None);
+                    }
+                    None => {
+                        self.errors.push(format!("#{id}: a face without a surface"));
+                        return Ok(None);
+                    }
+                };
                 let fi = self.xb.face(XFace {
                     surf,
                     sense: same ^ flip,

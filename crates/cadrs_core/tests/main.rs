@@ -48,6 +48,7 @@ mod exchange;
 mod external_refs;
 mod feature_list;
 mod fillet_beside_chamfer;
+mod fillet_corner_mitre;
 mod flat_drawing;
 mod flat_dxf;
 mod frame;

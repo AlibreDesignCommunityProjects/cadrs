@@ -267,6 +267,12 @@ impl Budget {
 /// and the solid is convex round the vertex (see `plan`).
 pub(crate) const APART: &str = "two fillets meeting at an angle with no face in common";
 
+/// Why the local fillet leaves an end to the blend tool, where asked to ([`leaving_apart`]): a
+/// fill's edge runs straight on into a convex one, where a face of the fill ends at a flat wall
+/// that isn't square to the edge (a drafted one). The tool ends the fill on the wall; a strip
+/// stopped square there ends in a flat face of its own beside the wall.
+pub(crate) const TO_WALL: &str = "a fill ending on a wall that leans along its edge";
+
 thread_local! {
     /// Whether such a vertex is left to the blend tool ([`leaving_apart`]); else it gets a
     /// set-back corner.
@@ -7308,12 +7314,36 @@ fn plan(
                         .map(|[(f1, _), (f2, _)]| [f1.min(f2), f1.max(f2)])
                 };
                 let own = faces_of(ef.e);
+                let runs_on = |o: usize| leaving(b, o, v).dot(&-out) > 1.0 - tol::ANGULAR;
                 if all.iter().any(|&o| {
                     o != ef.e
                         && !ef.faces.iter().any(|&f| is_seam(b, f, o))
-                        && (leaving(b, o, v).dot(&-out) > 1.0 - tol::ANGULAR
-                            || (own.is_some() && faces_of(o) == own))
+                        && (runs_on(o) || (own.is_some() && faces_of(o) == own))
                 }) {
+                    // A fill whose edge runs on into a convex one ends at the wall a face of it
+                    // ends at there, and a flat wall leaning along the edge isn't in the square
+                    // end's plane: left to the blend tool, where the caller can turn to it.
+                    let leans = |f: usize| {
+                        let g = &b.faces[f];
+                        let Surface::Plane { f: fr } = &g.surf else {
+                            return false;
+                        };
+                        let n = fr.x.cross(&fr.y).normalize() * if g.sense { 1.0 } else { -1.0 };
+                        n.dot(&-out) > tol::ANGULAR_POINT && n.cross(&out).norm() > tol::ANGULAR
+                    };
+                    if LEAVE_APART.with(|x| x.get())
+                        && ef.k[0] > 0.0
+                        && !ef.flat
+                        && all
+                            .iter()
+                            .any(|&o| o != ef.e && runs_on(o) && edge_convexity(b, o) == Some(true))
+                        && all
+                            .iter()
+                            .flat_map(|&o| faces_on(b, o))
+                            .any(|f| !ef.faces.contains(&f) && leans(f))
+                    {
+                        return Err(unsupported(TO_WALL));
+                    }
                     ends[i][j] = Some(square_end(b, ef, j)?);
                     continue;
                 }
@@ -13925,7 +13955,7 @@ fn local_blend(
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
     local_blend_as_is(b, input, edges, slopes, ratios, flat, rounds).or_else(|e| {
         // (Left to the blend tool on purpose, or no ball fits: no seam's doing.)
-        if matches!(&e, KernelError::Unsupported(why) if *why == APART)
+        if matches!(&e, KernelError::Unsupported(why) if *why == APART || *why == TO_WALL)
             || matches!(
                 &e,
                 KernelError::TooLarge { .. } | KernelError::InvalidParameter(_)

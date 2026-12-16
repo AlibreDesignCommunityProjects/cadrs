@@ -1703,11 +1703,17 @@ fn loft_exact_with(
         }
     }
     let mut prev_dir: Option<V3> = None;
+    // The previous flat section's start from its centre, and its normal along the loft.
+    let mut prev_flat: Option<(V3, V3)> = None;
     // The previous section's part starts, as directions from its centre across the axis.
     let mut prev_starts: Vec<V3> = Vec::new();
     for i in (0..secs.len()).filter(|_| align && closed_u) {
         let c = centroid(&secs[i]);
-        if let Sec::Loop { parts, .. } = &mut secs[i] {
+        if let Sec::Loop { parts, plane, .. } = &mut secs[i] {
+            let normal = plane.as_ref().map(|p| {
+                let n = p.normal.into_inner();
+                if n.dot(&axis) < 0.0 { -n } else { n }
+            });
             let perp = |d: V3| d - axis.normalize() * d.dot(&axis.normalize());
             let dirs = |parts: &[Part]| -> Vec<V3> {
                 parts
@@ -1726,7 +1732,15 @@ fn loft_exact_with(
                 // A whole circle or ellipse: restart it where it lines up.
                 if let Some(pd) = prev_dir {
                     let p = &mut parts[0];
-                    let target = c + pd;
+                    // Between flat sections turned as their planes are: seen along an axis
+                    // that leans from them, the same start lies turned round in each, and the
+                    // loft between two shifted circles was twisted.
+                    let target = c + match (prev_flat, normal) {
+                        (Some((d, from)), Some(to)) => {
+                            nalgebra::Rotation3::rotation_between(&from, &to).map_or(pd, |r| r * d)
+                        }
+                        _ => pd,
+                    };
                     let t = p.c.closest(&target, p.t0 - PI, p.t0 + TAU + PI);
                     let span = p.t1 - p.t0;
                     p.t0 = t;
@@ -1750,6 +1764,7 @@ fn loft_exact_with(
                 parts.rotate_left(best);
             }
             prev_dir = Some(perp(parts[0].start() - c));
+            prev_flat = normal.map(|n| (parts[0].start() - c, n));
             prev_starts = dirs(parts);
         }
     }
@@ -2850,38 +2865,91 @@ pub(crate) fn reversed2(c: &Curve2) -> Option<Curve2> {
     })
 }
 
+/// The holes of each of `regions` (sections of one loft, as many holes in each) in the order
+/// that runs each on from the hole in its place in the section before: where its middle lies
+/// from the outer loop's, by that loop's size. The nearest two are matched first; the order a
+/// region lists its holes in says nothing, but between holes as near.
+fn holes_in_place(k: &NativeKernel, profiles: &[(&Profile, &Region)]) -> Result<Vec<Vec<usize>>> {
+    let places = |(p, r): &(&Profile, &Region)| -> Result<Vec<V3>> {
+        let sec = |l: &Loop| {
+            let alone = Profile::new(
+                p.plane.clone(),
+                vec![Region {
+                    outer: l.clone(),
+                    holes: vec![],
+                    source: r.source,
+                }],
+            );
+            section(k, &LoftSection::Profile(alone))
+        };
+        let outer = sec(&r.outer)?;
+        let size = match &outer {
+            Sec::Loop { parts, .. } => turning(parts, &p.plane.normal).abs().sqrt(),
+            Sec::Point(_) => 0.0,
+        };
+        let middle = centroid(&outer);
+        r.holes
+            .iter()
+            .map(|h| Ok((centroid(&sec(h)?) - middle) / size.max(tol::TINY)))
+            .collect()
+    };
+    let mut orders: Vec<Vec<usize>> = Vec::with_capacity(profiles.len());
+    let mut last: Vec<V3> = Vec::new();
+    for section in profiles {
+        let at = places(section)?;
+        let n = at.len();
+        let mut pairs: Vec<(f64, usize, usize)> = (0..last.len())
+            .flat_map(|i| (0..n).map(move |j| (i, j)))
+            // (Told apart no finer than the middles are found.)
+            .map(|(i, j)| (((last[i] - at[j]).norm() / tol::REL_POINT).round(), i, j))
+            .collect();
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        let mut order: Vec<usize> = (0..n).collect();
+        let (mut from, mut to) = (vec![false; n], vec![false; n]);
+        for (_, i, j) in pairs {
+            if !from[i] && !to[j] {
+                (from[i], to[j], order[i]) = (true, true, j);
+            }
+        }
+        last = order.iter().map(|&j| at[j]).collect();
+        orders.push(order);
+    }
+    Ok(orders)
+}
+
 /// A solid loft through sections that are each one region with holes, as many in each (a hollow
 /// tube's): the loft through their outer loops less the loft through each hole's, the holes
-/// matched in their order. None when the sections aren't so.
+/// matched by their places ([`holes_in_place`]). None when the sections aren't so.
 fn loft_with_holes(k: &mut NativeKernel, spec: &LoftSpec) -> Option<Result<OpResult>> {
     if spec.body != BodyKind::Solid {
         return None;
     }
-    let regions: Vec<&Region> = spec
+    let regions: Vec<(&Profile, &Region)> = spec
         .sections
         .iter()
         .map(|s| match s {
             LoftSection::Profile(p) => match p.regions.as_slice() {
-                [r] => Some(r),
+                [r] => Some((p, r)),
                 _ => None,
             },
             _ => None,
         })
         .collect::<Option<_>>()?;
-    let holes = regions[0].holes.len();
-    if holes == 0 || regions.iter().any(|r| r.holes.len() != holes) {
+    let holes = regions[0].1.holes.len();
+    if holes == 0 || regions.iter().any(|(_, r)| r.holes.len() != holes) {
         return None;
     }
     // The spec with each section's region made of one of its loops.
-    let with = |pick: &dyn Fn(&Region) -> Loop| LoftSpec {
+    let with = |pick: &dyn Fn(usize, &Region) -> Loop| LoftSpec {
         sections: spec
             .sections
             .iter()
             .zip(&regions)
-            .map(|(s, r)| match s {
+            .enumerate()
+            .map(|(i, (s, (_, r)))| match s {
                 LoftSection::Profile(p) => LoftSection::Profile(Profile {
                     regions: vec![Region {
-                        outer: pick(r),
+                        outer: pick(i, r),
                         holes: vec![],
                         source: r.source,
                     }],
@@ -2911,9 +2979,10 @@ fn loft_with_holes(k: &mut NativeKernel, spec: &LoftSpec) -> Option<Result<OpRes
             }
             Ok((body, tags))
         };
-        let (mut body, mut tags) = made(k, &with(&|r: &Region| r.outer.clone()))?;
+        let (mut body, mut tags) = made(k, &with(&|_, r| r.outer.clone()))?;
+        let orders = holes_in_place(k, &regions)?;
         for h in 0..holes {
-            let (hole, htags) = made(k, &with(&|r: &Region| r.holes[h].clone()))?;
+            let (hole, htags) = made(k, &with(&|i, r| r.holes[orders[i][h]].clone()))?;
             let out = super::boolean::boolean_bodies(&body, &hole, BoolOp::Subtract)?;
             tags = out
                 .from

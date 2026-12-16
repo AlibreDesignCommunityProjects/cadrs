@@ -13817,12 +13817,14 @@ fn uniform_radius(edges: &[RadiusLaw], ratios: &[Ratio]) -> Option<f64> {
 
 /// Every edge of convex polyhedron `b` (planes, one loop each, convex straight edges)
 /// filleted at one constant radius r: the set of points within r of `b` moved in by r, which is
-/// its sharp inset by r grown by a ball of radius r ([`grown_convex`]: each face moved back
-/// out, a cylinder about each edge, a ball at each corner). The ball rolling along an edge
-/// touches both faces with its centre on the inset's edge, so the round is that tube; at a
-/// corner the ball about the inset's vertex. None unless the inset keeps every face, edge and
-/// vertex in place (a face narrower than 2r vanishes).
+/// its inset by r ([`inset_convex`]) grown by a ball of radius r ([`grown_convex`]: each face
+/// moved back out, a cylinder about each edge, a ball at each corner). The ball rolling along an
+/// edge touches both faces with its centre on the inset's edge, so the round is that tube; at a
+/// corner the ball about the inset's vertex, or where no one ball touches all the corner's
+/// faces, balls and the tubes between them. None unless the inset keeps every face and edge (a
+/// face narrower than 2r vanishes).
 ///
+/// [`inset_convex`]: super::offset::round::inset_convex
 /// [`grown_convex`]: super::offset::round::grown_convex
 fn convex_all_edges(
     b: &Body,
@@ -13852,41 +13854,8 @@ fn convex_all_edges(
     {
         return None;
     }
-    let inset = super::offset::sharp::offset_sharp(b, &vec![-r; b.faces.len()]).ok()?;
-    if inset.faces.len() != b.faces.len()
-        || inset.edges.len() != b.edges.len()
-        || inset.verts.len() != b.verts.len()
-    {
-        return None;
-    }
-    // Face for face and edge for edge: the same normals and directions.
-    let normal = |b: &Body, f: usize| match &b.faces[f].surf {
-        Surface::Plane { f: fr } => {
-            Some(fr.x.cross(&fr.y).normalize() * if b.faces[f].sense { 1.0 } else { -1.0 })
-        }
-        _ => None,
-    };
-    for f in 0..b.faces.len() {
-        if (normal(b, f)? - normal(&inset, f)?).norm() > tol::ANGULAR {
-            return None;
-        }
-    }
-    for (e, ei) in b.edges.iter().zip(&inset.edges) {
-        let (a, c) = (e.curve.tangent(e.mid_t()), ei.curve.tangent(ei.mid_t()));
-        if a.normalize().cross(&c.normalize()).norm() > tol::ANGULAR || a.dot(&c) <= 0.0 {
-            return None;
-        }
-    }
-    if !inset.check().is_empty() {
-        return None;
-    }
-    let grown = super::offset::round::grown_convex_with(&inset, r, false)?;
-    let corners: Vec<usize> = (0..inset.verts.len())
-        .filter(|&v| inset.edges.iter().any(|e| e.v.contains(&v)))
-        .collect();
-    if grown.faces.len() != b.faces.len() + b.edges.len() + corners.len() {
-        return None;
-    }
+    let inset = super::offset::round::inset_convex(b, r)?;
+    let grown = super::offset::round::grown_convex_with(&inset.body, r, false)?;
     let mut src: Vec<Vec<FaceSrc>> = (0..b.faces.len())
         .map(|i| vec![FaceSrc::Input(i)])
         .collect();
@@ -13896,12 +13865,19 @@ fn convex_all_edges(
             edge: EdgeId(e as u64),
         })]
     }));
-    src.extend(corners.into_iter().map(|v| {
+    // A corner's rounds: the tubes along the ridges it opened into, and its balls.
+    let balls = (0..inset.body.verts.len())
+        .filter(|&v| inset.body.edges.iter().any(|e| e.v.contains(&v)))
+        .map(|v| inset.corners[v]);
+    src.extend(inset.ridges.iter().copied().chain(balls).map(|v| {
         vec![FaceSrc::New(Origin::FromVertex {
             body: input,
             vertex: VertexId(super::blend::vertex_index(b, v) as u64),
         })]
     }));
+    if grown.faces.len() != src.len() {
+        return None;
+    }
     Some((grown, src))
 }
 

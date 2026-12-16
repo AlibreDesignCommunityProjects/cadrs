@@ -2107,6 +2107,11 @@ impl XBuilder {
                             None
                         }
                     }
+                    // A turned spline's end on its axis.
+                    Surface::Revolution { m, .. } => m.nurbs_range().and_then(|(v0, v1)| {
+                        let v = if side > 0.0 { v1 } else { v0 };
+                        Self::collapsed_u(&s, &per, P2::new(qa.x, v)).then_some(v)
+                    }),
                     _ => None,
                 };
                 let Some(pv) = pole_v else { return false };

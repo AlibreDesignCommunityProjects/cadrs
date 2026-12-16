@@ -423,8 +423,8 @@ impl Cadrs {
 #[tool_router]
 impl Cadrs {
     #[tool(
-        description = "Create a new cadrs document and open it in the app. It starts with a Part Studio \
-        (\"Part Studio 1\", the active tab) and an Assembly. Any open document is saved first."
+        description = "Create a new cadrs document and open it in the app. It starts with one tab, \
+        \"CAD Studio 1\". Any open document is saved first."
     )]
     async fn create_document(
         &self,

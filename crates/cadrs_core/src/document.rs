@@ -74,18 +74,10 @@ impl Document {
         }
     }
 
-    /// A new document as Onshape creates it: "Part Studio 1" and "Assembly 1".
+    /// A new document: one tab, "CAD Studio 1".
     pub fn new(name: impl Into<String>) -> Self {
-        let mut doc = Self::with_part_studio(name);
-        doc.elements.push(Element::assembly("Assembly 1"));
-        doc
-    }
-
-    /// A new document with "Part Studio 1" alone, as the documents page creates one (an
-    /// Assembly is a tab's + away).
-    pub fn with_part_studio(name: impl Into<String>) -> Self {
         let mut doc = Self::empty(name);
-        doc.elements.push(Element::part_studio("Part Studio 1"));
+        doc.elements.push(Element::part_studio("CAD Studio 1"));
         doc
     }
 

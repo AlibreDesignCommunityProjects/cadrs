@@ -2342,6 +2342,8 @@ mod deletion_tests {
 
     fn scene() -> (App, ElementId, [InstanceId; 3]) {
         let mut doc = cadrs_core::Document::new("Delete instances");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
         let (studio, assembly) = (doc.elements[0].id, doc.elements[1].id);
         let source = PartId::new(FeatureId::new(), 0);
         let child = Element::assembly("Subassembly");

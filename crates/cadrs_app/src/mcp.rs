@@ -1514,7 +1514,7 @@ fn capture(world: &mut World, req: cadrs_mcp::Request, max: u32, busy: Option<St
         });
 }
 
-/// Creates a stored document (Part Studio 1 and Assembly 1) and opens it, as the documents
+/// Creates a stored document (CAD Studio 1) and opens it, as the documents
 /// page's Create does; the open document is saved first.
 fn create_document(world: &mut World, name: &str) -> Result<Value, String> {
     let name = match name.trim() {
@@ -3908,6 +3908,14 @@ mod tests {
     use cadrs_core::Feature;
     use cadrs_core::plane::{PlaneEntity, PlaneFeature};
 
+    /// A new document with an Assembly tab, "Assembly 1", added.
+    fn doc_with_assembly() -> Document {
+        let mut doc = Document::new("Doc");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
+        doc
+    }
+
     fn line(x: f64, y: f64) -> tools::PathSegment {
         tools::PathSegment::Line { to: [x, y] }
     }
@@ -4265,7 +4273,7 @@ mod tests {
         .unwrap();
         let v = get_selection(&mut world).unwrap();
         assert_eq!(v["selection"], json!([]));
-        assert_eq!(v["tab"], "Part Studio 1");
+        assert_eq!(v["tab"], "CAD Studio 1");
 
         let b = cadrs_core::rebuild::build(&studio_features(&world, None).unwrap());
         let part = &b.parts[0];
@@ -4330,7 +4338,7 @@ mod tests {
     #[test]
     fn studios_and_parts_go_into_an_assembly() {
         let mut world = World::new();
-        world.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        world.insert_resource(ActiveDocument::new(doc_with_assembly()));
         fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
             serde_json::from_value(v).unwrap()
         }
@@ -4350,24 +4358,24 @@ mod tests {
 
         let asm = insert_instance(
             &mut world,
-            &p(json!({ "assembly": "Assembly 1", "part_studio": "Part Studio 1", "fixed": true })),
+            &p(json!({ "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "fixed": true })),
         )
         .unwrap();
         assert_eq!(asm["instances"][0]["kind"], "Part Studio (rigid)");
         assert_eq!(asm["instances"][0]["parts"], 2);
         assert_eq!(asm["instances"][0]["fixed"], true);
-        let asm = insert_instance(&mut world, &p(json!({ "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 2", "translation": [0, 0, 50] }))).unwrap();
+        let asm = insert_instance(&mut world, &p(json!({ "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 2", "translation": [0, 0, 50] }))).unwrap();
         assert_eq!(asm["instances"][1]["name"], "Part 2 <1>");
         assert_eq!(
             asm["instances"][1]["translation_mm"],
             json!([0.0, 0.0, 50.0])
         );
-        let e = insert_instance(&mut world, &p(json!({ "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 9" }))).unwrap_err();
+        let e = insert_instance(&mut world, &p(json!({ "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 9" }))).unwrap_err();
         assert!(e.contains("Part 1, Part 2"), "{e}");
         assert!(
             insert_instance(
                 &mut world,
-                &p(json!({ "assembly": "Part Studio 1", "part_studio": "Part Studio 1" }))
+                &p(json!({ "assembly": "CAD Studio 1", "part_studio": "CAD Studio 1" }))
             )
             .is_err()
         );
@@ -4378,12 +4386,12 @@ mod tests {
         .unwrap();
         assert_eq!(listed["instances"].as_array().unwrap().len(), 2);
 
-        let e = delete_tab(&mut world, "Part Studio 1").unwrap_err();
+        let e = delete_tab(&mut world, "CAD Studio 1").unwrap_err();
         assert!(e.contains("Assembly 1"), "{e}");
         let doc = delete_tab(&mut world, "Assembly 1").unwrap();
         assert_eq!(doc["tabs"].as_array().unwrap().len(), 1);
         assert!(
-            delete_tab(&mut world, "Part Studio 1").is_err(),
+            delete_tab(&mut world, "CAD Studio 1").is_err(),
             "the last tab stays"
         );
 
@@ -4392,7 +4400,7 @@ mod tests {
         assert_eq!(site["instances"].as_array().unwrap().len(), 0);
         let asm = insert_instance(
             &mut world,
-            &p(json!({ "assembly": "Site", "part_studio": "Part Studio 1" })),
+            &p(json!({ "assembly": "Site", "part_studio": "CAD Studio 1" })),
         )
         .unwrap();
         assert_eq!(asm["instances"].as_array().unwrap().len(), 1);
@@ -4405,7 +4413,7 @@ mod tests {
     #[test]
     fn configurations_through_the_tools() {
         let mut world = World::new();
-        world.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        world.insert_resource(ActiveDocument::new(doc_with_assembly()));
         world.insert_resource(crate::WorkspaceUnits::default());
         fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
             serde_json::from_value(v).unwrap()
@@ -4526,7 +4534,7 @@ mod tests {
         for size in ["Thin", "Thick"] {
             insert_instance(
                 &mut world,
-                &p(json!({ "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 1",
+                &p(json!({ "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 1",
                     "configuration": { "Size": size } })),
             )
             .unwrap();
@@ -4546,7 +4554,7 @@ mod tests {
             shows[0].contains("Thin") && shows[1].contains("Thick"),
             "{shows:?}"
         );
-        assert_eq!(asm["instances"][0]["source"], "Part Studio 1");
+        assert_eq!(asm["instances"][0]["source"], "CAD Studio 1");
         let d = &world.resource::<ActiveDocument>().doc;
         let vols: Vec<f64> = d.elements[1]
             .assembly

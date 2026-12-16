@@ -7107,6 +7107,9 @@ mod assembly_range_tests {
     fn assembly_range_uses_tree_order_skips_headers_and_ignores_right_click() {
         let mut app = App::new();
         let mut doc = ActiveDocument::new(cadrs_core::Document::new("Tree selection"));
+        doc.doc
+            .elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
         doc.active = Some(doc.doc.elements[1].id);
         app.insert_resource(doc)
             .init_resource::<Selection>()

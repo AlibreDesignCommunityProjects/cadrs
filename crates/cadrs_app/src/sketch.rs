@@ -3736,7 +3736,7 @@ mod tests {
                 assert!(d.doc.elements[0].features().is_empty());
             }
             d.undo();
-            assert_eq!(d.doc.elements[0].name, "Part Studio 1");
+            assert_eq!(d.doc.elements[0].name, "CAD Studio 1");
             d.undo();
             assert_eq!(d.doc.name, "Doc");
         }

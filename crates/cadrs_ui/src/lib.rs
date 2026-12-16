@@ -125,8 +125,8 @@ pub use cursor::{CursorBadge, CursorKind, CursorRequest, CursorState};
 pub use dialog::{Dialog, DialogClose, DialogOpen, DialogRoot};
 pub use dialog_fields::{
     FieldVariables, NumberField, NumberFieldCancel, NumberFieldCommit, NumberFieldEdit,
-    NumberFieldPreview, NumberFieldState, OptionRow, Select, SelectChange, SelectState, Slider,
-    SliderChange, SliderState, Timeline, TimelineLane, form_row,
+    NumberFieldPreview, NumberFieldState, OptionRow, Select, SelectChange, SelectRepeats,
+    SelectState, Slider, SliderChange, SliderState, Timeline, TimelineLane, form_row,
 };
 pub use dim_edit::{
     DimEdit, DimEditBox, DimEditCancel, DimEditCommit, DimEditField, DimEditPreview,
@@ -232,7 +232,7 @@ pub use toolbar::{
 };
 pub use tooltip::{Tooltip, TooltipFigure, TooltipStyle};
 pub use tree::{TreeItem, TreeRowToggle, TreeRowToggled, TreeToggle, tree_guide};
-pub use value_list::{ValueForget, ValueList, ValueListNode};
+pub use value_list::{EscapeTaken, ValueForget, ValueList, ValueListNode};
 pub use variable_list::{
     ListedVariable, NewVariable, VariableList, VariableListNode, complete_variable, list_key,
     set_variable_text,

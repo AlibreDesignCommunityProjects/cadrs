@@ -246,6 +246,7 @@ impl Command for DeleteElement {
             return Err(CommandError::Invalid("cannot delete the last tab".into()));
         }
         doc.elements.remove(i);
+        doc.own_presets.retain(|p| p.studio != self.id);
         Ok(())
     }
 }

@@ -1401,6 +1401,19 @@ fn run_script_commands(
             (Some("with-hole"), None) => {
                 commands.queue(with_hole);
             }
+            // The document's lengths in inches, as Workspace units sets them.
+            (Some("inches"), None) => {
+                commands.queue(|world: &mut World| {
+                    let mut doc = world.resource_mut::<ActiveDocument>();
+                    let units = cadrs_sketch::units::Units {
+                        length: cadrs_sketch::units::LengthUnit::Inch,
+                        ..doc.doc.units
+                    };
+                    if let Err(e) = doc.execute(&cadrs_core::commands::SetUnits { units }) {
+                        warn!("inches: {e}");
+                    }
+                });
+            }
             // Configurations: the plate with a Size List and an Assembly of both sizes
             // (`cadrs_core::samples::with_hole::configured_in`).
             (Some("configured-plate"), None) => {

@@ -53,6 +53,10 @@ pub struct Document {
     /// folders: the tabs are then in element order.
     #[serde(default, skip_serializing_if = "crate::tab_tree::TabTree::is_empty")]
     pub tab_tree: crate::tab_tree::TabTree,
+    /// Configuration presets saved by those who use a studio rather than its author
+    /// ([`crate::configuration::interface`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_presets: Vec<crate::configuration::OwnPreset>,
 }
 
 impl Document {
@@ -71,6 +75,7 @@ impl Document {
             linked: Vec::new(),
             moved: Vec::new(),
             tab_tree: Default::default(),
+            own_presets: Vec::new(),
         }
     }
 

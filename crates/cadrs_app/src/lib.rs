@@ -25,6 +25,9 @@ pub mod change_preview;
 pub mod collab;
 pub mod composite_ui;
 pub mod compute;
+pub mod config_form;
+pub mod config_input_dialog;
+pub mod config_presets;
 pub mod config_table;
 pub mod configuration_tree;
 pub mod configuration_ui;
@@ -1128,6 +1131,9 @@ impl Plugin for CadrsAppPlugin {
                 repair::RepairPlugin,
                 replace_reference::ReplaceReferencePlugin,
                 configuration_ui::ConfigurationPlugin,
+                config_form::ConfigFormPlugin,
+                config_input_dialog::ConfigInputDialogPlugin,
+                config_presets::ConfigPresetsPlugin,
                 config_table::ConfigTablePlugin,
                 configuration_tree::ConfigurationTreePlugin,
             ))

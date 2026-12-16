@@ -53,6 +53,7 @@ pub mod groups;
 pub mod in_context;
 pub mod insert;
 pub mod insert_linked;
+pub mod instance_config;
 pub mod instance_pattern;
 pub mod interference;
 pub mod items;
@@ -183,6 +184,7 @@ impl Plugin for AssemblyPlugin {
                 managed_context::ManagedContextPlugin,
                 interference::InterferencePlugin,
                 replace_dialog::ReplaceDialogPlugin,
+                instance_config::InstanceConfigPlugin,
                 where_used::WhereUsedPlugin,
             ))
             .add_plugins((

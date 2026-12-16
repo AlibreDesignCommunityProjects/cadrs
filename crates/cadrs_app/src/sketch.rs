@@ -362,6 +362,8 @@ pub struct ActiveSketchTool {
 pub struct SketchViewSettings {
     pub show_constraints: bool,
     pub show_expressions: bool,
+    /// Each dimension led by its name ("D2: 40"), as Configure ▸ lists it.
+    pub show_names: bool,
     pub show_errors: bool,
 }
 
@@ -370,6 +372,7 @@ impl Default for SketchViewSettings {
         Self {
             show_constraints: true,
             show_expressions: false,
+            show_names: false,
             show_errors: true,
         }
     }
@@ -420,6 +423,7 @@ enum SketchOption {
     DisableImprinting,
     ShowConstraints,
     ShowExpressions,
+    ShowNames,
     ShowErrors,
 }
 
@@ -1634,6 +1638,7 @@ fn on_checkbox(
         }
         SketchOption::ShowConstraints => settings.show_constraints = ev.checked,
         SketchOption::ShowExpressions => settings.show_expressions = ev.checked,
+        SketchOption::ShowNames => settings.show_names = ev.checked,
         SketchOption::ShowErrors => settings.show_errors = ev.checked,
     }
 }
@@ -2336,6 +2341,7 @@ fn sync_sketch_dialog(
                 SketchOption::DisableImprinting => sketch.disable_imprinting,
                 SketchOption::ShowConstraints => settings.show_constraints,
                 SketchOption::ShowExpressions => settings.show_expressions,
+                SketchOption::ShowNames => settings.show_names,
                 SketchOption::ShowErrors => settings.show_errors,
             };
             if c.checked != checked {
@@ -2499,6 +2505,12 @@ fn sketch_card(
                             "sketch-show-expressions",
                             SketchOption::ShowExpressions,
                             settings.show_expressions,
+                        ),
+                        (
+                            "sketch-show-names",
+                            "sketch-show-names",
+                            SketchOption::ShowNames,
+                            settings.show_names,
                         ),
                         (
                             "sketch-show-errors",

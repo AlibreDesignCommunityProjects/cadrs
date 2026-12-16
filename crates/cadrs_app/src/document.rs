@@ -6613,7 +6613,9 @@ fn on_feature_context_menu(
             }),
         );
     // Configure ▸ its fields (Configurations, `crate::configuration_ui`).
-    if let Some(item) = el.and_then(|el| crate::configuration_ui::configure_entries(el, row.0)) {
+    if let Some(item) =
+        el.and_then(|el| crate::configuration_ui::configure_entries(el, row.0, &units.0))
+    {
         menu = menu.item(item.disabled(in_dialog));
     }
     menu = menu
@@ -6857,6 +6859,7 @@ fn on_feature_menu_action(
         }
         // Configurations: Configure ▸ a field, Dynamic suppression ▸ Suppress by configuration.
         s if s.starts_with("feature-configure-")
+            || s.starts_with("feature-expose-")
             || s.starts_with("feature-suppress-by-configuration") =>
         {
             let item = s.to_string();

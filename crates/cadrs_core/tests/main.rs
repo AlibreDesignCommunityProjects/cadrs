@@ -27,6 +27,7 @@ mod cnc_machines;
 mod cnc_router;
 mod composite;
 mod configuration;
+mod configuration_interface;
 mod course_assemblies;
 mod course_exercises;
 mod course_inspection;

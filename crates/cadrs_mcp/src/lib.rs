@@ -1018,7 +1018,7 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "A Part Studio's configuration (Onshape-style): its inputs (List: a table of named configurations; Checkbox: #name 1 or 0), each List's or Checkbox's configured parameters with their value in each row, the values the Part Studio shows now, and `configurable`: every parameter of its features that can be configured, by the name set_configuration takes."
+        description = "A Part Studio's configuration (Onshape-style): its inputs (List: a table of named configurations; Checkbox: #name 1 or 0), each List's or Checkbox's configured parameters with their value in each row, the presets, what those who use it pick (offer), the values the Part Studio shows now, and `configurable`: every parameter of its features that can be configured, by the name set_configuration takes."
     )]
     async fn get_configuration(
         &self,
@@ -1028,7 +1028,7 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "Define a Part Studio's whole configuration (one undo step): its inputs in order (Lists and Checkboxes), each List's rows, the defaults, and each input's configured parameters with a value per row (the configuration table). A column can set a Variable feature's value; fields can name a Checkbox as #name. Returns the configuration as get_configuration does."
+        description = "Define a Part Studio's whole configuration (one undo step): its inputs in order (Lists and Checkboxes), each List's rows, the defaults, a Value's limits (min, max, allowed values: a value outside them is refused), who sees and sets each input where the studio is used (access), the presets offered (named combinations) and whether only those can be picked, and each input's configured parameters with a value per row (the configuration table). A column can set a Variable feature's value; fields can name a Checkbox as #name. Returns the configuration as get_configuration does."
     )]
     async fn set_configuration(
         &self,
@@ -1038,7 +1038,7 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "Pick the configuration a Part Studio shows (one undo step): input name → value. Its features take that configuration's values and rebuild; returns the parts after it."
+        description = "Pick the configuration a Part Studio shows (one undo step): a preset, input name → value, or both. Its features take that configuration's values and rebuild; returns the parts after it."
     )]
     async fn set_active_configuration(
         &self,
@@ -1048,7 +1048,7 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "Set the configuration of assembly instances of a configured Part Studio (one undo step): each builds its own copy of the studio in that configuration; mates stay. Null configuration: the instances follow the studio's active configuration."
+        description = "Set the configuration of assembly instances of a configured Part Studio (one undo step), by preset, values or both: each builds its own copy of the studio in that configuration; mates stay. Null configuration: the instances follow the studio's active configuration."
     )]
     async fn set_instance_configuration(
         &self,

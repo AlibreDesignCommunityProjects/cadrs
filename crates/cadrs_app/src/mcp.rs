@@ -716,10 +716,7 @@ fn insert_instance(world: &mut World, p: &tools::InsertInstance) -> Result<Value
             ));
         }
         // A configured studio placed whole takes a configuration as a part of it does.
-        let configuration = match &p.configuration {
-            Some(map) => Some(crate::mcp_config::instance_configuration(world, tab, map)?),
-            None => None,
-        };
+        let configuration = crate::mcp_config::instance_configuration(world, tab, p)?;
         let source = InstanceSource::Assembly { element: tab };
         let instances = places
             .iter()
@@ -771,12 +768,7 @@ fn insert_instance(world: &mut World, p: &tools::InsertInstance) -> Result<Value
                 })
             }
         };
-        let configuration = match &p.configuration {
-            Some(map) => Some(crate::mcp_config::instance_configuration(
-                world, studio, map,
-            )?),
-            None => None,
-        };
+        let configuration = crate::mcp_config::instance_configuration(world, studio, &p)?;
         let instances = places
             .iter()
             .map(|&pose| {
@@ -4567,9 +4559,9 @@ mod tests {
                 b.parts[0].mass.as_ref().unwrap().volume
             })
             .collect();
-        // Thin: 5 mm; Thick: twice #height, which the instance has as the studio shows it (20).
+        // Thin: 5 mm; Thick: twice #height, which the instance has at its default (5).
         assert!(
-            (vols[0] - 500.0).abs() < 1e-6 && (vols[1] - 4000.0).abs() < 1e-6,
+            (vols[0] - 500.0).abs() < 1e-6 && (vols[1] - 1000.0).abs() < 1e-6,
             "{vols:?}"
         );
     }

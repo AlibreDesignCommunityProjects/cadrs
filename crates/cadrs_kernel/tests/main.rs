@@ -28,6 +28,7 @@ mod exchange_corpus;
 mod exchange_regressions;
 mod feat_regressions;
 mod fillet_corners;
+mod fillet_every_edge;
 mod fillet_full_round;
 mod fingerprint;
 mod flush_cut_wall;

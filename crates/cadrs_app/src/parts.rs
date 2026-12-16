@@ -1079,6 +1079,8 @@ pub struct PartCache {
     pub sketch3d: Vec<(FeatureId, Vec<cadrs_core::sketch3d::Sketch3dCurve>)>,
     /// Whether the connectors are shown (K), so they can be picked.
     pub connectors_shown: bool,
+    /// The connectors hidden one by one (their rows' Hide, H; #939): not drawn or picked.
+    pub hidden_connectors: HashSet<FeatureId>,
     /// Whether the origin is hidden (Preferences › Interface › Origin), so it isn't picked in
     /// the view.
     pub origin_hidden: bool,
